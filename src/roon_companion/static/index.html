@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Roon Companion</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div><span class="eyebrow">ROON COMPANION</span><h1>正在播放</h1></div>
+      <a href="/display" class="subtle">副屏 ↗</a>
+    </header>
+    <section class="access" id="accessBox" hidden>
+      <label for="accessToken">访问令牌</label>
+      <div class="inline"><input id="accessToken" type="password" autocomplete="off"><button id="saveToken">连接</button></div>
+    </section>
+    <p id="status" class="status" role="status">正在连接…</p>
+    <section id="zones" class="zones" aria-label="音区"></section>
+    <nav class="bottom"><a href="/">播放</a><a href="/display">黑胶副屏</a><a id="hallLink" href="/hall-app/" hidden>音乐厅</a></nav>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

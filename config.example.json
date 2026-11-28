@@ -1,0 +1,12 @@
+{
+  "bind": "127.0.0.1",
+  "port": 8899,
+  "roon_host": "",
+  "roon_port": 9100,
+  "state_dir": "~/.local/state/roon-companion",
+  "music_root": null,
+  "default_zone": "",
+  "max_volume": 80,
+  "hall_enabled": false,
+  "hall_catalogue": null
+}

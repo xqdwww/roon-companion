@@ -1,0 +1,23 @@
+import importlib.util
+from pathlib import Path
+
+
+def scanner():
+    script = Path(__file__).parents[1] / "tools" / "privacy_scan.py"
+    spec = importlib.util.spec_from_file_location("privacy_scan", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_private_path_and_binary_are_blocked():
+    scan = scanner()
+    private_path = b'root = "/' + b'Users/example/Music"'
+    assert scan.inspect("src/example.py", private_path)
+    assert scan.inspect("artwork.jpg", b"image")
+    assert scan.inspect("src/module.py", b"\x00\x01")
+
+
+def test_synthetic_public_text_is_allowed():
+    scan = scanner()
+    assert scan.inspect("README.md", b"A local Roon companion") == []
