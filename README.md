@@ -42,6 +42,6 @@ Set `hall_enabled` and `hall_catalogue` to mount the optional hall. When disable
 
 Run `python tools/privacy_scan.py`, `ruff check .`, `python -m compileall -q src tests tools`, `node --check` for both JavaScript files, and `python -m pytest -q`. CI repeats these on Python 3.11 through 3.13. The privacy tool scans the current candidate and every reachable Git blob; it prints finding categories without printing a matched secret.
 
-The candidate intentionally excludes all private Roon databases and tokens, listening history, covers, booklets, music, desktop automation, and third-party client DRM workflows. See [provenance](docs/provenance.md) and [security](SECURITY.md).
+The candidate intentionally excludes all private Roon databases and tokens, listening history, covers, booklets, music, desktop automation, and third-party client DRM workflows. See [provenance](docs/provenance.md), [security](SECURITY.md), and the [code of conduct](CODE_OF_CONDUCT.md).
 
 The related [music-library-organizer](https://github.com/xqdwww/music-library-organizer) project handles reviewable local music-file organization. This repository does not copy its GPL source; future shared track-comparison logic needs a separately reviewed license and data contract.
