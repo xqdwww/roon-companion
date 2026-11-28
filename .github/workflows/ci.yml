@@ -35,11 +35,42 @@ jobs:
         run: |
           ruff check .
           python -m compileall -q src tests tools
-      - name: JavaScript syntax
+      - name: JavaScript ES2018 syntax gate
         run: |
-          set -o pipefail
-          node --check src/roon_companion/static/app.js
-          node --check src/roon_companion/static/display.js
-          PYTHONPATH=src python -c 'from roon_companion.hall import _render_index; print(_render_index().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
+          PYTHONPATH=src python - <<'PY'
+          import re, subprocess, tempfile
+          from pathlib import Path
+          from roon_companion.hall import _render_index
+
+          sources = [
+              ("index.html", Path("src/roon_companion/static/index.html").read_text(encoding="utf-8")),
+              ("display.html", Path("src/roon_companion/static/display.html").read_text(encoding="utf-8")),
+              ("hall.py", _render_index()),
+          ]
+          forbidden = [
+              (r"\?\?", "??"),
+              (r"\?\.", "?."),
+              (r"catch\s*\{", "bare catch {}"),
+              (r"\.replaceAll\(", ".replaceAll("),
+              (r"\.flat\(", ".flat("),
+              (r"\.at\(", ".at("),
+              (r"Object\.fromEntries", "Object.fromEntries"),
+          ]
+          for name, html in sources:
+              scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
+              assert scripts, f"No <script> in {name}"
+              js = "\n".join(scripts)
+              with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+                  fh.write(js)
+                  tmp = fh.name
+              res = subprocess.run(["node", "--check", tmp], capture_output=True, text=True)
+              Path(tmp).unlink(missing_ok=True)
+              if res.returncode != 0:
+                  raise SystemExit(f"node --check failed on {name}:\n{res.stderr}")
+              for pat, lbl in forbidden:
+                  if re.search(pat, js):
+                      raise SystemExit(f"ES2018 forbidden token {lbl} found in {name}")
+              print(f"OK ES2018 JS: {name}")
+          PY
       - name: Test
         run: python -m pytest -q

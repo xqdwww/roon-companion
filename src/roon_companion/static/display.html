@@ -1,17 +1,964 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>黑胶副屏 · Roon Companion</title>
-  <link rel="stylesheet" href="/static/app.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Roon副屏">
+<meta name="theme-color" content="#040508">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/static/icon-512.png">
+<title>Roon OLED 黑胶歌词副屏</title>
+<style>
+:root {
+  --bg: #040508;
+  --text: #f8f8fa;
+  --muted: rgba(248, 248, 250, 0.54);
+  --gold: #e6bf67;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#bgGlow {
+  position: fixed; top: -60px; right: -60px; bottom: -60px; left: -60px; z-index: 0;
+  background-size: cover; background-position: center;
+  filter: blur(80px) saturate(1.45) brightness(0.36);
+  opacity: 0; transition: opacity 1.2s ease, background-image 1.2s ease;
+  animation: breathe 16s ease-in-out infinite alternate;
+}
+#bgGlow.on { opacity: 0.82; }
+@keyframes breathe { from{transform:scale(1.06)} to{transform:scale(1.14)} }
+#bgVignette {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 0; pointer-events: none;
+  background: radial-gradient(circle at center, rgba(4,5,8,0.22) 0%, rgba(4,5,8,0.88) 100%);
+}
+#dimOverlay {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; pointer-events: none;
+  background: #000; opacity: 0; transition: opacity 0.4s ease;
+}
+.mini-clock {
+  position: fixed; left: 22px; bottom: 16px; z-index: 15;
+  font-size: 14px; font-weight: 600; letter-spacing: 0.8px;
+  color: rgba(248,248,250,0.34); font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.hud {
+  position: fixed; top: 16px; top: calc(env(safe-area-inset-top, 0px) + 14px);
+  right: 16px; left: 16px; z-index: 30;
+  display: flex; align-items: center; justify-content: space-between;
+  opacity: 0; pointer-events: none; transition: opacity 0.35s ease;
+}
+.hud.visible { opacity: 1; pointer-events: auto; }
+.hud-group { display: flex; align-items: center; flex-wrap: wrap; }
+.hud-group > * { margin: 3px 4px; }
+.hbtn {
+  min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 999px;
+  background: rgba(15, 17, 25, 0.78); border: 1px solid rgba(255,255,255,0.16);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  color: var(--text); font-size: 13.5px; font-weight: 600;
+  text-decoration: none; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.hbtn.active { border-color: var(--gold); color: var(--gold); background: rgba(230,191,103,0.16); }
+.vol-hud {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 999px;
+  background: rgba(15, 17, 25, 0.78); border: 1px solid rgba(255,255,255,0.16);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.vol-hud button {
+  background: none; border: none; color: var(--text); font-size: 16px; font-weight: 700;
+  min-width: 34px; min-height: 36px; cursor: pointer;
+}
+.vol-hud span {
+  min-width: 30px; text-align: center; font-size: 14px; font-weight: 700; color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.disp-more-menu {
+  position: fixed; top: 68px; right: 16px; z-index: 45;
+  min-width: 210px; padding: 8px; border-radius: 16px;
+  background: rgba(16, 18, 26, 0.94); border: 1px solid rgba(255,255,255,0.16);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: 0 16px 42px rgba(0,0,0,0.65);
+  display: none; flex-direction: column;
+}
+.disp-more-menu.open { display: flex; }
+.disp-more-item {
+  width: 100%; min-height: 44px; padding: 0 14px; border: none; border-radius: 10px;
+  background: transparent; color: var(--text); font-size: 14px; font-weight: 600;
+  text-align: left; text-decoration: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.disp-more-item:active { background: rgba(255,255,255,0.10); }
+.disp-more-item.active { color: var(--gold); }
+.disp-more-sep { height: 1px; background: rgba(255,255,255,0.10); margin: 4px 8px; }
+.inst-card {
+  display: flex; flex-direction: column; justify-content: center;
+  height: 100%; padding: 24px 14px; text-align: left;
+}
+.inst-kicker {
+  font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--gold); margin-bottom: 12px;
+}
+.inst-title {
+  font-family: Georgia, "Songti SC", "STSong", serif;
+  font-size: 30px; font-size: clamp(24px, 2.8vw, 34px); font-weight: 700; line-height: 1.32;
+  color: #f5f5f7;
+}
+.inst-sub {
+  margin-top: 12px; font-size: 18px; color: #c4c3cc; font-weight: 500; line-height: 1.45;
+}
+.inst-alb {
+  margin-top: 6px; font-size: 15px; color: #9c9890; line-height: 1.45;
+}
+.inst-upnext {
+  margin-top: 26px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.10);
+}
+.inst-up-lbl { font-size: 12px; color: #9c9890; letter-spacing: 0.08em; margin-bottom: 8px; }
+.inst-up-row { font-size: 14px; color: #d6d5dc; padding: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage {
+  position: relative; z-index: 2; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  padding: 42px 44px;
+  transition: transform 1.8s ease;
+}
+.stage.center-mode .right-pane { display: none; }
+.stage.center-mode .left-pane { max-width: 520px; width: 100%; margin-right: 0; }
+.left-pane {
+  width: 42%; max-width: 420px; flex-shrink: 0; margin-right: 44px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+.right-pane {
+  flex: 1; height: 84vh; min-width: 0; position: relative;
+}
+.art-wrap {
+  position: relative; width: 310px; height: 310px;
+  width: min(35vw, 43vh, 380px); height: min(35vw, 43vh, 380px);
+  margin-bottom: 22px; cursor: default;
+}
+.stage.center-mode .art-wrap {
+  width: 360px; height: 360px;
+  width: min(44vw, 50vh, 420px); height: min(44vw, 50vh, 420px);
+}
+.classic-art {
+  width: 100%; height: 100%; border-radius: 24px; overflow: hidden;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255,255,255,0.14);
+}
+.classic-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vinyl-wrap { position: relative; width: 100%; height: 100%; display: none; }
+.vinyl-disc {
+  width: 100%; height: 100%; border-radius: 50%;
+  background:
+    radial-gradient(circle at center,
+      #14151c 0%, #14151c 33%,
+      #0c0d11 33.5%, #191b22 36%, #0b0c10 42%, #1d2028 49%,
+      #0a0b0f 57%, #1c1f27 66%, #0b0c10 76%, #1a1d24 88%, #07080b 100%);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.8), inset 0 0 0 2px rgba(255,255,255,0.08);
+  display: flex; align-items: center; justify-content: center;
+  animation: spin 18s linear infinite;
+  animation-play-state: paused;
+}
+.vinyl-disc.playing { animation-play-state: running; }
+@keyframes spin { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+.vinyl-sheen {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.09), transparent 55%);
+}
+.vinyl-label {
+  width: 44%; height: 44%; border-radius: 50%; overflow: hidden;
+  border: 3px solid rgba(230,191,103,0.45); position: relative;
+  box-shadow: 0 0 18px rgba(0,0,0,0.6);
+}
+.vinyl-label img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vinyl-spindle {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: 14px; height: 14px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f5dfa2, #8c6b26);
+  border: 2px solid #090a0e; z-index: 4;
+}
+.tonearm {
+  position: absolute; right: -8%; top: -4%; width: 32%; height: 64%;
+  transform-origin: 72% 14%;
+  transform: rotate(-22deg);
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none; z-index: 6;
+}
+.tonearm.engaged { transform: rotate(4deg); }
+.meta-title {
+  font-size: 26px; font-size: clamp(20px, 2.5vw, 32px);
+  font-weight: 800; line-height: 1.24; letter-spacing: -0.3px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.meta-sub {
+  margin-top: 7px; font-size: 17px; font-size: clamp(14px, 1.5vw, 19px);
+  color: var(--gold); font-weight: 600;
+}
+.meta-alb {
+  margin-top: 4px; font-size: 13px; font-size: clamp(12px, 1.2vw, 15px); color: var(--muted);
+}
+.prog-wrap { width: 100%; max-width: 350px; margin-top: 18px; }
+.prog-track {
+  width: 100%; height: 6px; border-radius: 999px;
+  background: rgba(255,255,255,0.16); overflow: hidden; cursor: pointer;
+}
+.prog-fill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--gold), #fff);
+  transition: width 0.25s linear;
+}
+.prog-times {
+  display: flex; justify-content: space-between; margin-top: 7px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.lyrics-box {
+  height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 36vh 16px 46vh; scrollbar-width: none; scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(transparent 0%, #000 16%, #000 84%, transparent 100%);
+}
+.lyrics-box::-webkit-scrollbar { display: none; }
+.ll {
+  font-size: 20px; font-size: clamp(19px, 2.0vw, 23px);
+  line-height: 1.48; font-weight: 500;
+  color: #8e8d96; padding: 10px 12px; border-radius: 14px;
+  transition: color 0.25s ease, font-size 0.25s ease;
+  cursor: pointer;
+}
+.ll.near {
+  font-size: 23px; font-size: clamp(21px, 2.2vw, 25px);
+  font-weight: 600; color: #c4c3cc;
+}
+.ll.active {
+  font-size: 30px; font-size: clamp(28px, 2.9vw, 33px);
+  font-weight: 700; color: #f5f5f7;
+}
+.ll .tr {
+  display: block; margin-top: 4px;
+  font-size: 16px; font-weight: 400; line-height: 1.42;
+  color: #9c9890;
+}
+.ll.near .tr { font-size: 17px; color: #c4bcaa; }
+.ll.active .tr { font-size: 18px; color: #e6bf67; font-weight: 600; }
+.ll.plain { color: #d6d5dc; font-size: 21px; font-size: clamp(19px, 2.0vw, 24px); cursor: default; }
+html.disp-sz-lg .ll { font-size: 23px; }
+html.disp-sz-lg .ll.near { font-size: 27px; }
+html.disp-sz-lg .ll.active { font-size: 34px; }
+html.disp-sz-lg .ll .tr { font-size: 18px; }
+html.disp-sz-lg .ll.active .tr { font-size: 20px; }
+html.disp-sz-xl .ll { font-size: 26px; }
+html.disp-sz-xl .ll.near { font-size: 30px; }
+html.disp-sz-xl .ll.active { font-size: 38px; }
+html.disp-sz-xl .ll .tr { font-size: 20px; }
+html.disp-sz-xl .ll.active .tr { font-size: 22px; }
+.inst-cue-box {
+  margin-top: 16px; padding: 14px 16px; border-radius: 14px;
+  background: rgba(230, 191, 103, 0.09); border: 1px solid rgba(230, 191, 103, 0.28);
+}
+.inst-cue-src {
+  font-size: 11px; font-weight: 700; color: var(--gold); letter-spacing: 0.06em; margin-bottom: 6px;
+}
+.inst-cue-txt { font-size: 17px; line-height: 1.62; color: #f0efe9; font-weight: 500; }
+html.disp-sz-lg .inst-cue-txt { font-size: 19px; }
+html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
+#clockScreen {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; display: none;
+  align-items: center; justify-content: center; padding: 36px 48px;
+  background: radial-gradient(circle at 40% 42%, rgba(28,32,48,0.46), rgba(4,5,8,0.97));
+  transition: transform 1.8s ease;
+}
+#clockScreen.open { display: flex; }
+.clk-layout { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 1040px; }
+.clk-left { flex: 1; text-align: center; padding-right: 28px; }
+.clk-time {
+  font-size: 120px; font-size: clamp(72px, 12vw, 152px);
+  font-weight: 200; letter-spacing: -4px; font-variant-numeric: tabular-nums; line-height: 1;
+}
+.clk-date {
+  margin-top: 14px; font-size: 20px; font-size: clamp(16px, 2vw, 24px);
+  color: var(--gold); font-weight: 500; letter-spacing: 1px;
+}
+.clk-pill {
+  margin-top: 28px; display: inline-flex; align-items: center;
+  padding: 10px 18px; border-radius: 999px;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+  cursor: pointer; max-width: 440px;
+}
+.clk-pill img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; margin-right: 12px; }
+.clk-daily {
+  width: 380px; max-width: 42%; flex-shrink: 0;
+  padding: 20px; border-radius: 22px; text-align: left;
+  background: linear-gradient(155deg, rgba(230,191,103,0.12), rgba(18,20,30,0.78));
+  border: 1px solid rgba(230,191,103,0.3);
+  box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+  display: none;
+}
+.clk-daily.ready { display: block; }
+.clk-d-kicker { font-size: 11px; font-weight: 800; color: var(--gold); letter-spacing: 0.6px; margin-bottom: 12px; }
+.clk-d-row { display: flex; align-items: center; }
+.clk-d-row img {
+  width: 92px; height: 92px; border-radius: 14px; object-fit: cover; flex-shrink: 0;
+  margin-right: 14px; border: 1px solid rgba(255,255,255,0.14);
+}
+.clk-d-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
+.clk-d-art { font-size: 13px; color: var(--gold); font-weight: 600; margin-top: 4px; }
+.clk-d-badge {
+  display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 700;
+  background: rgba(230,191,103,0.18); color: #f6d686; border: 1px solid rgba(230,191,103,0.38);
+}
+.clk-d-hook {
+  margin-top: 12px; font-size: 13px; line-height: 1.62; color: rgba(248,248,250,0.82);
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.clk-d-btn {
+  margin-top: 14px; width: 100%; padding: 10px 14px; border-radius: 12px; border: none;
+  background: var(--gold); color: #12100a; font-size: 14px; font-weight: 800; cursor: pointer;
+}
+#dispToast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 70;
+  padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  background: rgba(22,24,34,0.92); border: 1px solid rgba(230,191,103,0.45); color: var(--text);
+  opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
+}
+#dispToast.show { opacity: 1; }
+@media (min-width: 820px) and (max-height: 800px) {
+  .stage { padding: 28px 34px; }
+  .left-pane { margin-right: 32px; }
+  .art-wrap { width: 276px; height: 276px; margin-bottom: 16px; }
+  .meta-title { font-size: 24px; }
+  .prog-wrap { margin-top: 14px; }
+}
+@media (max-width: 819px), (orientation: portrait) {
+  .stage { flex-direction: column; padding: 62px 22px 24px; }
+  .left-pane { width: 100%; max-width: 420px; margin-right: 0; margin-bottom: 16px; }
+  .art-wrap { width: 220px; height: 220px; width: min(56vw, 29vh, 240px); height: min(56vw, 29vh, 240px); margin-bottom: 12px; }
+  .right-pane { width: 100%; height: 42vh; }
+  .lyrics-box { padding: 14vh 8px 20vh; text-align: center; }
+  .ll { transform-origin: center center; font-size: 19px; padding: 8px 6px; }
+  .clk-layout { flex-direction: column; }
+  .clk-left { padding-right: 0; margin-bottom: 22px; }
+  .clk-daily { width: 100%; max-width: 380px; }
+}
+</style>
 </head>
-<body class="display-page">
-  <main class="display-shell">
-    <nav><a href="/">← 返回</a><button id="brightness">亮度</button><button id="size">字号</button></nav>
-    <div class="record" id="record"><div class="record-hole"></div></div>
-    <div class="display-text"><h1 id="title">等待播放</h1><p id="artist"></p><p id="album"></p><p id="status" role="status"></p></div>
-  </main>
-  <script src="/static/display.js"></script>
+<body>
+<div id="bgGlow"></div>
+<div id="bgVignette"></div>
+<div id="dimOverlay"></div>
+<div id="miniClock" class="mini-clock"></div>
+<div id="dispToast"></div>
+
+<div id="hud" class="hud visible">
+  <div id="hudZones" class="hud-group"></div>
+  <div class="hud-group">
+    <button id="btnPP" class="hbtn" onclick="ctrl('playpause')" aria-label="播放暂停">⏯</button>
+    <div id="volHud" class="vol-hud" style="display:none">
+      <button onclick="stepVol(-3)" title="音量减">−</button>
+      <span id="hudVolVal">--</span>
+      <button onclick="stepVol(3)" title="音量加">＋</button>
+    </div>
+    <button id="btnDispMore" class="hbtn" onclick="event.stopPropagation(); toggleDispMore()">更多 ▾</button>
+  </div>
+</div>
+
+<div id="dispMoreMenu" class="disp-more-menu" onclick="event.stopPropagation()">
+  <button class="disp-more-item" onclick="ctrl('previous'); toggleDispMore(false)"><span>上一首</span><span>⏮</span></button>
+  <button class="disp-more-item" onclick="ctrl('next'); toggleDispMore(false)"><span>下一首</span><span>⏭</span></button>
+  <div class="disp-more-sep"></div>
+  <button id="btnStyle" class="disp-more-item" onclick="toggleArtStyle(); toggleDispMore(false)">💿 切换黑胶 / 封面</button>
+  <button id="btnFontScale" class="disp-more-item" onclick="cycleFontScale()">🔤 字号：标准</button>
+  <button id="btnWake" class="disp-more-item" onclick="toggleWake()">☀️ 常亮</button>
+  <button id="btnDim" class="disp-more-item" onclick="cycleDim()">🌙 亮度：明亮</button>
+  <button id="btnClock" class="disp-more-item" onclick="toggleClockForce(); toggleDispMore(false)">🕒 待机时钟</button>
+  <button class="disp-more-item" onclick="toggleFS(); toggleDispMore(false)"><span>全屏切换</span><span>⛶</span></button>
+  <div class="disp-more-sep"></div>
+  <a class="disp-more-item" href="/"><span>返回控制台</span><span>←</span></a>
+</div>
+
+<main id="stage" class="stage center-mode">
+  <div class="left-pane">
+    <div class="art-wrap" title="轻点唤醒顶部控制栏（切换黑胶/封面请在「更多」菜单操作，防误触）">
+      <div id="classicArt" class="classic-art">
+        <img id="coverMain" alt="">
+      </div>
+      <div id="vinylWrap" class="vinyl-wrap">
+        <div id="vinylDisc" class="vinyl-disc">
+          <div class="vinyl-label"><img id="coverVinyl" alt=""></div>
+          <div class="vinyl-spindle"></div>
+        </div>
+        <div class="vinyl-sheen"></div>
+        <svg id="tonearm" class="tonearm" viewBox="0 0 120 240" fill="none">
+          <circle cx="86" cy="34" r="18" fill="#2a2d38" stroke="#e6bf67" stroke-width="2.5"/>
+          <circle cx="86" cy="34" r="6" fill="#e6bf67"/>
+          <path d="M86 34 L78 165 L52 206" stroke="#d4d7e1" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="40" y="198" width="18" height="28" rx="4" transform="rotate(28 49 212)" fill="#e6bf67" stroke="#14151c" stroke-width="2"/>
+        </svg>
+      </div>
+    </div>
+    <div id="dTitle" class="meta-title">Roon OLED 副屏</div>
+    <div id="dArtist" class="meta-sub">正在连接 Roon...</div>
+    <div id="dAlbum" class="meta-alb"></div>
+    <div class="prog-wrap">
+      <div class="prog-track" onclick="clickProgress(event)"><div id="progFill" class="prog-fill"></div></div>
+      <div class="prog-times"><span id="dCur">0:00</span><span id="dTot">0:00</span></div>
+    </div>
+  </div>
+  <div class="right-pane">
+    <div id="dLyrics" class="lyrics-box"></div>
+  </div>
+</main>
+
+<div id="clockScreen">
+  <div class="clk-layout">
+    <div class="clk-left">
+      <div id="clkTime" class="clk-time">00:00</div>
+      <div id="clkDate" class="clk-date"></div>
+      <div id="clkPill" class="clk-pill" style="display:none" onclick="resumeFromClock()">
+        <img id="clkImg" alt="">
+        <div style="text-align:left;min-width:0">
+          <div id="clkTrack" style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px"></div>
+          <div style="font-size:12px;color:var(--gold);margin-top:2px">轻点继续播放 ▶</div>
+        </div>
+      </div>
+    </div>
+    <div id="clkDaily" class="clk-daily">
+      <div id="clkDKicker" class="clk-d-kicker">📖 今日一碟 · 每日好专辑</div>
+      <div class="clk-d-row">
+        <img id="clkDCover" alt="">
+        <div style="flex:1;min-width:0">
+          <div id="clkDTitle" class="clk-d-title"></div>
+          <div id="clkDArt" class="clk-d-art"></div>
+          <div id="clkDBadge" class="clk-d-badge"></div>
+        </div>
+      </div>
+      <div id="clkDHook" class="clk-d-hook"></div>
+      <button class="clk-d-btn" onclick="playStandbyDaily()">▶ 立即整张播放今日一碟</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var $ = function(id) { return document.getElementById(id); };
+var esc = function(s) {
+  return String(s !== null && s !== undefined ? s : '').replace(/[&<>"']/g, function(m) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m];
+  });
+};
+var fmt = function(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  var m = Math.floor(s / 60), sec = s % 60;
+  return m + ':' + (sec < 10 ? '0' : '') + sec;
+};
+var SUPPORTS_SMOOTH = ('scrollBehavior' in document.documentElement.style);
+function safeScroll(el, top, smooth) {
+  if (!el) return;
+  var t = Math.max(0, Math.round(top));
+  if (SUPPORTS_SMOOTH && typeof el.scrollTo === 'function') {
+    try { el.scrollTo({ top: t, behavior: smooth ? 'smooth' : 'auto' }); return; } catch (e) {}
+  }
+  el.scrollTop = t;
+}
+function getAuthToken() {
+  try { return sessionStorage.getItem('roonCompanionToken') || ''; } catch (e) { return ''; }
+}
+function authHeaders(base) {
+  var h = base || {};
+  var tok = getAuthToken();
+  if (tok) h.Authorization = 'Bearer ' + tok;
+  return h;
+}
+function assetUrl(url) {
+  var tok = getAuthToken();
+  if (!tok || !url) return url;
+  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(tok);
+}
+
+var state = null;
+var selectedZoneId = localStorage.getItem('roon_display_zone') || '';
+var vinylMode = localStorage.getItem('roon_display_vinyl') !== '0';
+var forceClock = false;
+var lastStateTs = performance.now();
+var lastSyncWallTs = 0;
+var pausedSince = null;
+var lastLyrSig = '', activeIdx = -1, hudTimer = null;
+var standbyDaily = null;
+var wakeSentinel = null, wakeOn = false;
+var dimLevel = Number(localStorage.getItem('roon_disp_dim') || 0);
+var fontScaleLevel = Number(localStorage.getItem('roon_disp_font_scale') || 0);
+var _instCueSig = '';
+var toastTimer = null;
+
+function showToast(msg) {
+  var el = $('dispToast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function() { el.classList.remove('show'); }, 2800);
+}
+function showHUD() {
+  $('hud').classList.add('visible');
+  clearTimeout(hudTimer);
+  hudTimer = setTimeout(function() { $('hud').classList.remove('visible'); }, 4500);
+}
+['mousemove','touchstart','click'].forEach(function(ev) {
+  window.addEventListener(ev, showHUD, {passive:true});
+});
+showHUD();
+
+function applyArtStyle() {
+  $('classicArt').style.display = vinylMode ? 'none' : 'block';
+  $('vinylWrap').style.display = vinylMode ? 'block' : 'none';
+  $('btnStyle').textContent = vinylMode ? '🖼️ 封面' : '💿 黑胶';
+}
+function toggleArtStyle() {
+  vinylMode = !vinylMode;
+  localStorage.setItem('roon_display_vinyl', vinylMode ? '1' : '0');
+  applyArtStyle();
+}
+function toggleClockForce() {
+  forceClock = !forceClock;
+  $('btnClock').classList.toggle('active', forceClock);
+  render();
+}
+function toggleFS() {
+  if (!document.fullscreenElement) {
+    if (document.documentElement.requestFullscreen) {
+      try { document.documentElement.requestFullscreen(); } catch (e) {}
+    } else if (document.documentElement.webkitRequestFullscreen) {
+      try { document.documentElement.webkitRequestFullscreen(); } catch (e) {}
+    } else {
+      showToast('Safari 请点分享→添加到主屏幕，打开即为真全屏');
+    }
+  } else {
+    if (document.exitFullscreen) { try { document.exitFullscreen(); } catch (e) {} }
+  }
+}
+function requestWakeInternal() {
+  if (navigator.wakeLock && navigator.wakeLock.request) {
+    return navigator.wakeLock.request('screen').then(function(s) {
+      wakeSentinel = s;
+      s.addEventListener('release', function() { wakeSentinel = null; });
+      return true;
+    }).catch(function() { return false; });
+  }
+  return Promise.resolve(false);
+}
+function toggleWake() {
+  wakeOn = !wakeOn;
+  $('btnWake').classList.toggle('active', wakeOn);
+  if (wakeOn) {
+    requestWakeInternal().then(function(ok) {
+      showToast(ok ? '☀️ 已开启常亮防休眠' : '☀️ 已启用防烧屏微移（旧 iPad 请在系统设置→自动锁定选「永不」）');
+    });
+  } else {
+    if (wakeSentinel) { try { wakeSentinel.release(); } catch (e) {} wakeSentinel = null; }
+    showToast('已关闭常亮锁');
+  }
+}
+function applyDim() {
+  var ops = [0, 0.30, 0.54, 0.72];
+  var labels = ['🌙 亮度：明亮', '🌙 亮度：柔和', '🌙 亮度：深夜', '🌙 亮度：极暗'];
+  var lv = dimLevel % 4;
+  $('dimOverlay').style.opacity = String(ops[lv]);
+  $('btnDim').classList.toggle('active', lv > 0);
+  $('btnDim').textContent = labels[lv];
+}
+function cycleDim() {
+  dimLevel = (dimLevel + 1) % 4;
+  localStorage.setItem('roon_disp_dim', String(dimLevel));
+  applyDim();
+}
+function applyFontScale() {
+  var lv = fontScaleLevel % 3;
+  var labels = ['🔤 字号：标准', '🔤 字号：大字远读', '🔤 字号：超大远读'];
+  document.documentElement.classList.toggle('disp-sz-lg', lv === 1);
+  document.documentElement.classList.toggle('disp-sz-xl', lv === 2);
+  if ($('btnFontScale')) {
+    $('btnFontScale').textContent = labels[lv];
+    $('btnFontScale').classList.toggle('active', lv > 0);
+  }
+}
+function cycleFontScale() {
+  fontScaleLevel = (fontScaleLevel + 1) % 3;
+  localStorage.setItem('roon_disp_font_scale', String(fontScaleLevel));
+  applyFontScale();
+  showToast(['已切换：标准字号', '已切换：大字远读', '已切换：超大远读'][fontScaleLevel]);
+}
+applyArtStyle();
+applyDim();
+applyFontScale();
+
+var shiftStep = 0;
+setInterval(function() {
+  shiftStep = (shiftStep + 1) % 4;
+  var offsets = [[0,0],[2,1],[-1,2],[-2,-1]];
+  var o = offsets[shiftStep];
+  var tf = 'translate(' + o[0] + 'px,' + o[1] + 'px)';
+  $('stage').style.transform = tf;
+  $('clockScreen').style.transform = tf;
+}, 180000);
+
+function getZone() {
+  if (!state || !state.zones || !state.zones.length) return null;
+  var z = null;
+  for (var i = 0; i < state.zones.length; i++) {
+    var zid = state.zones[i].zone_id || state.zones[i].id;
+    if (zid === selectedZoneId) { z = state.zones[i]; break; }
+  }
+  if (!z) {
+    for (var j = 0; j < state.zones.length; j++) {
+      if (state.zones[j].state === 'playing') { z = state.zones[j]; break; }
+    }
+    if (!z) z = state.zones[0];
+  }
+  selectedZoneId = z.zone_id || z.id;
+  return z;
+}
+var _dispZoneIds = [];
+var _dispLyricTimes = [];
+var _dispUserScrollTs = 0;
+function toggleDispMore(forceOpen) {
+  var m = $('dispMoreMenu');
+  if (!m) return;
+  if (typeof forceOpen === 'boolean') m.classList.toggle('open', forceOpen);
+  else m.classList.toggle('open');
+  if (m.classList.contains('open')) showHUD();
+}
+document.addEventListener('click', function() { toggleDispMore(false); });
+function pickZoneIdx(i) {
+  if (_dispZoneIds[i]) pickZone(_dispZoneIds[i]);
+}
+function pickZone(zid) {
+  selectedZoneId = zid;
+  localStorage.setItem('roon_display_zone', zid);
+  lastLyrSig = '';
+  render();
+}
+function seekToIdx(i) {
+  var t = _dispLyricTimes[i];
+  if (typeof t === 'number' && !isNaN(t)) seekTo(t);
+}
+function postJson(url, data) {
+  return fetch(url, {
+    method: 'POST',
+    headers: authHeaders({'Content-Type': 'application/json'}),
+    body: JSON.stringify(data || {})
+  }).then(function(r) { return r.json(); }).catch(function() { return {}; });
+}
+function ctrl(action) {
+  var z = getZone(); if (!z) return;
+  postJson('/api/control', {zone_id: z.zone_id || z.id, action: action});
+}
+function stepVol(delta) {
+  var z = getZone();
+  var out0 = z && z.outputs && z.outputs[0];
+  if (!out0) return;
+  postJson('/api/volume', {output_id: out0.output_id || out0.id, value: delta, method: 'relative'});
+}
+function seekTo(sec) {
+  var z = getZone(); if (!z) return;
+  postJson('/api/seek', {zone_id: z.zone_id || z.id, seconds: Math.floor(sec)});
+}
+function clickProgress(e) {
+  var z = getZone(); var np = z && z.now_playing;
+  if (!np || !np.length) return;
+  var r = e.currentTarget.getBoundingClientRect();
+  var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  seekTo(ratio * np.length);
+}
+function resumeFromClock() {
+  forceClock = false;
+  $('btnClock').classList.remove('active');
+  ctrl('play');
+}
+
+function loadStandbyDaily() {
+  fetch('/api/daily_album', { headers: authHeaders({}) }).then(function(r) { return r.json(); }).then(function(d) {
+    if (!d || !d.album) return;
+    standbyDaily = d;
+    $('clkDKicker').textContent = '📖 今日一碟 · ' + (d.theme_name || '每日精选');
+    $('clkDTitle').textContent = d.display_album || d.album;
+    $('clkDArt').textContent = d.artist + (d.year ? ' (' + d.year + ')' : '');
+    var spec = d.audio_spec || {};
+    $('clkDBadge').textContent = spec.badge || '无损唱片';
+    if (d.cover_url) $('clkDCover').src = assetUrl(d.cover_url);
+    var sec0 = (d.sections && d.sections[0]) ? d.sections[0].body : (d.tagline || '');
+    $('clkDHook').textContent = sec0;
+    $('clkDaily').classList.add('ready');
+  }).catch(function() {});
+}
+function playStandbyDaily() {
+  if (!standbyDaily) return;
+  var z = getZone();
+  postJson('/api/library/play_album', {zone_id: z ? (z.zone_id || z.id) : null, album: standbyDaily.album, action: 'Play Now'}).then(function(r) {
+    if (r && r.ok) {
+      forceClock = false;
+      $('btnClock').classList.remove('active');
+      showToast('正在播放今日一碟《' + (standbyDaily.display_album || standbyDaily.album) + '》');
+    }
+  });
+}
+
+var wsSock = null;
+function applyState(d) {
+  if (!d) return;
+  state = d;
+  lastStateTs = performance.now();
+  lastSyncWallTs = Date.now();
+  render();
+}
+function pollState() {
+  fetch('/api/state', { headers: authHeaders({}) }).then(function(r) {
+    if (!r.ok) return null;
+    return r.json();
+  }).then(applyState).catch(function() {});
+}
+function connectWS() {
+  if (wsSock && (wsSock.readyState === 1 || wsSock.readyState === 0)) return;
+  try {
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var tok = getAuthToken();
+    var wsUrl = proto + '//' + location.host + '/ws' + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
+    var ws = new WebSocket(wsUrl);
+    wsSock = ws;
+    ws.onmessage = function(e) {
+      try {
+        var m = JSON.parse(e.data);
+        if (m.type === 'state') applyState(m.data);
+      } catch (err) {}
+    };
+    ws.onclose = function() { wsSock = null; setTimeout(connectWS, 2500); };
+    ws.onerror = function() { try { ws.close(); } catch (err) {} };
+  } catch (err) {
+    wsSock = null;
+  }
+}
+setInterval(function() {
+  if (!wsSock || wsSock.readyState !== 1 || (Date.now() - lastSyncWallTs > 7000)) {
+    pollState();
+  }
+}, 2500);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') {
+    pollState();
+    if (!wsSock || wsSock.readyState !== 1) connectWS();
+    if (wakeOn) requestWakeInternal();
+  }
+});
+
+function render() {
+  var z = getZone();
+  var zones = (state && state.zones) || [];
+  _dispZoneIds = zones.map(function(x) { return x.zone_id || x.id; });
+  $('hudZones').innerHTML = zones.map(function(x, i) {
+    var zid = x.zone_id || x.id;
+    var act = (z && zid === (z.zone_id || z.id)) ? 'active' : '';
+    var dot = x.state === 'playing' ? '● ' : '';
+    return '<button class="hbtn ' + act + '" onclick="pickZoneIdx(' + i + ')">' + dot + esc(x.name) + '</button>';
+  }).join('');
+
+  var out0 = z && z.outputs && z.outputs[0];
+  if (out0 && out0.volume !== null && out0.volume !== undefined) {
+    $('volHud').style.display = 'inline-flex';
+    $('hudVolVal').textContent = out0.is_muted ? '静音' : String(Math.round(out0.volume));
+  } else {
+    $('volHud').style.display = 'none';
+  }
+
+  var np = z && z.now_playing;
+  var playing = z && z.state === 'playing';
+  $('btnPP').textContent = playing ? '⏸' : '▶';
+  $('vinylDisc').classList.toggle('playing', !!playing);
+  $('tonearm').classList.toggle('engaged', !!playing);
+
+  if (playing) pausedSince = null;
+  else if (!pausedSince) pausedSince = Date.now();
+
+  var showClock = forceClock || !np || (!playing && pausedSince && (Date.now() - pausedSince > 25000));
+  $('clockScreen').classList.toggle('open', showClock);
+  if (np && np.image_key) {
+    var imgUrl = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=800');
+    if ($('coverMain').dataset.src !== imgUrl) {
+      $('coverMain').dataset.src = imgUrl;
+      $('coverMain').src = imgUrl;
+      $('coverVinyl').src = imgUrl;
+      $('clkImg').src = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=160');
+      $('bgGlow').style.backgroundImage = 'url("' + imgUrl + '")';
+      $('bgGlow').classList.add('on');
+    }
+    $('clkPill').style.display = 'inline-flex';
+    $('clkTrack').textContent = np.title + ' — ' + (np.artist || '');
+  } else {
+    $('coverMain').dataset.src = '';
+    $('coverMain').removeAttribute('src');
+    $('coverVinyl').removeAttribute('src');
+    $('bgGlow').style.backgroundImage = '';
+    $('bgGlow').classList.remove('on');
+    if (np && np.title) {
+      $('clkPill').style.display = 'inline-flex';
+      $('clkTrack').textContent = np.title + (np.artist ? ' — ' + np.artist : '');
+    } else {
+      $('clkPill').style.display = 'none';
+    }
+  }
+
+  if (!np) {
+    $('dTitle').textContent = '';
+    $('dArtist').textContent = '';
+    $('dAlbum').textContent = '';
+    $('dCur').textContent = '0:00';
+    $('dTot').textContent = '0:00';
+    $('progFill').style.width = '0%';
+    $('dLyrics').innerHTML = '';
+    lastLyrSig = '';
+    _dispLyricTimes = [];
+    return;
+  }
+  $('dTitle').textContent = np.title;
+  $('dArtist').textContent = np.artist || '';
+  $('dAlbum').textContent = np.album || '';
+  if (!np.length) {
+    $('dCur').textContent = '直播中';
+    $('dTot').textContent = 'LIVE';
+    $('progFill').style.width = '0%';
+  }
+
+  var lyr = z.lyrics;
+  var hasLines = !!(lyr && lyr.lines && lyr.lines.length);
+  $('stage').classList.toggle('center-mode', false);
+
+  var firstTxt = (hasLines && lyr.lines[0] && lyr.lines[0].text) ? lyr.lines[0].text.slice(0, 18) : '';
+  var nextSig = (z.queue && z.queue[0] && z.queue[0].title) ? z.queue[0].title.slice(0, 20) : '';
+  var sig = np.title + '|' + (np.artist || '') + '|' + (np.album || '') + '|' + (lyr ? lyr.synced : '') + '|' + (hasLines ? lyr.lines.length : 0) + '|' + firstTxt + '|' + nextSig;
+  if (sig !== lastLyrSig) {
+    lastLyrSig = sig;
+    activeIdx = -1;
+    _dispLyricTimes = [];
+    if (hasLines) {
+      if (lyr.synced) {
+        _dispLyricTimes = lyr.lines.map(function(ln) { return Number(ln.t) || 0; });
+        $('dLyrics').innerHTML = lyr.lines.map(function(ln, i) {
+          return '<div class="ll" data-i="' + i + '" onclick="seekToIdx(' + i + ')">' + esc(ln.text) + (ln.trans ? '<span class="tr">' + esc(ln.trans) + '</span>' : '') + '</div>';
+        }).join('');
+      } else {
+        $('dLyrics').innerHTML = lyr.lines.map(function(ln) {
+          return '<div class="ll plain">' + esc(ln.text) + (ln.trans ? '<span class="tr">' + esc(ln.trans) + '</span>' : '') + '</div>';
+        }).join('');
+      }
+    } else {
+      var upList = (z.queue || []).slice(0, 3);
+      var upHtml = upList.length ? (
+        '<div class="inst-upnext"><div class="inst-up-lbl">接下来播放</div>' +
+        upList.map(function(it, idx) {
+          return '<div class="inst-up-row">' + (idx + 1) + '. ' + esc(it.title) + (it.artist ? ' — ' + esc(it.artist) : '') + '</div>';
+        }).join('') + '</div>'
+      ) : '';
+      $('dLyrics').innerHTML =
+        '<div class="inst-card">' +
+          '<div class="inst-kicker">' + (np.length ? '器乐 · 无词静听' : '在线直播电台') + '</div>' +
+          '<div class="inst-title">' + esc(np.title) + '</div>' +
+          (np.artist ? '<div class="inst-sub">' + esc(np.artist) + '</div>' : '') +
+          (np.album ? '<div class="inst-alb">' + esc(np.album) + '</div>' : '') +
+          '<div id="instCueSlot"></div>' +
+          upHtml +
+        '</div>';
+      if (np.length) fetchInstrumentalCue(np);
+    }
+  }
+}
+
+function fetchInstrumentalCue(np) {
+  var sig = (np.title || '') + '|' + (np.artist || '') + '|' + (np.album || '');
+  if (!sig) return;
+  _instCueSig = sig;
+  var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '');
+  fetch('/api/display/instrumental_cue' + qs, { headers: authHeaders({}) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (_instCueSig !== sig) return;
+      var slot = $('instCueSlot');
+      if (!slot || !d || !d.cue) return;
+      var metaBadge = (d.source_label || '聆听提示') + (d.spec_badge ? ' · ' + d.spec_badge : '');
+      slot.innerHTML =
+        '<div class="inst-cue-box">' +
+          '<div class="inst-cue-src">' + esc(metaBadge) + '</div>' +
+          '<div class="inst-cue-txt">' + esc(d.cue) + '</div>' +
+        '</div>';
+    })
+    .catch(function() {});
+}
+
+$('dLyrics').addEventListener('touchstart', function() { _dispUserScrollTs = performance.now(); }, {passive: true});
+$('dLyrics').addEventListener('wheel', function() { _dispUserScrollTs = performance.now(); }, {passive: true});
+
+var WEEK = ['日','一','二','三','四','五','六'];
+function tick() {
+  var now = new Date();
+  var hh = (now.getHours() < 10 ? '0' : '') + now.getHours();
+  var mm = (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+  var tStr = hh + ':' + mm;
+  $('clkTime').textContent = tStr;
+  $('miniClock').textContent = tStr;
+  $('clkDate').textContent = now.getFullYear() + '年' + (now.getMonth()+1) + '月' + now.getDate() + '日 星期' + WEEK[now.getDay()];
+
+  var z = getZone();
+  if (!z) return;
+  if (!forceClock && z.now_playing && z.state !== 'playing' && pausedSince && (Date.now() - pausedSince > 25000)) {
+    $('clockScreen').classList.add('open');
+  }
+  var np = z.now_playing;
+  if (!np) return;
+  if (!np.length) {
+    $('dCur').textContent = '直播中';
+    $('dTot').textContent = 'LIVE';
+    $('progFill').style.width = '0%';
+    return;
+  }
+  var pos = np.seek_position || 0;
+  if (z.state === 'playing') pos += (performance.now() - lastStateTs) / 1000;
+  pos = Math.max(0, Math.min(np.length, pos));
+  $('dCur').textContent = fmt(pos);
+  $('dTot').textContent = fmt(np.length);
+  $('progFill').style.width = ((pos / np.length) * 100) + '%';
+
+  var lyr = z.lyrics;
+  if (lyr && lyr.lines && lyr.lines.length) {
+    var box = $('dLyrics');
+    if (lyr.synced) {
+      var t = pos + 0.25;
+      var idx = -1;
+      for (var i = 0; i < lyr.lines.length; i++) {
+        if (lyr.lines[i].t <= t) idx = i; else break;
+      }
+      if (idx !== activeIdx) {
+        var isFirstJump = (activeIdx === -1);
+        activeIdx = idx;
+        var els = box.querySelectorAll('.ll');
+        for (var k = 0; k < els.length; k++) {
+          els[k].classList.toggle('active', k === idx);
+          els[k].classList.toggle('near', Math.abs(k - idx) === 1);
+        }
+        if (idx >= 0 && els[idx] && (isFirstJump || performance.now() - _dispUserScrollTs > 3500)) {
+          safeScroll(box, els[idx].offsetTop - box.clientHeight * 0.42, !isFirstJump);
+        }
+      }
+    } else if (performance.now() - _dispUserScrollTs > 4500) {
+      var maxScroll = Math.max(0, box.scrollHeight - box.clientHeight);
+      if (maxScroll > 20) {
+        safeScroll(box, maxScroll * (pos / np.length), true);
+      }
+    }
+  }
+}
+setInterval(tick, 200);
+pollState();
+connectWS();
+loadStandbyDaily();
+</script>
 </body>
 </html>

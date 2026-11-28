@@ -1,5 +1,13 @@
-# Source provenance
+# Source Provenance & Licensing
 
-This candidate was written from a feature-level handoff and public Roon API documentation. The private application's code was inspected to identify safety boundaries, but its implementation text was not copied. This is a newly authored candidate, not an independently staffed legal clean-room certification. No private application file, media catalogue, runtime database, credential, cached response, artwork, or historical Git commit was copied into the repository.
+## License Alignment (`GPL-2.0-or-later`)
 
-The Python Roon adapter calls the externally installed `roonapi` package through its documented API. HTML, CSS, JavaScript, test fixtures, and the optional hall router are newly authored for this candidate. Maintainers must review provenance file by file before any publication or license change.
+Starting with `0.2.0`, this repository is licensed under the **GNU General Public License v2.0 or later** (`GPL-2.0-or-later`). This aligns directly with the `mutagen` audio-tagging library (GPL-2.0-or-later) and the sibling [`music-library-organizer`](https://github.com/xqdwww/music-library-organizer) project.
+
+## Provenance
+
+- `0.1.0` established the clean configuration boundary, loopback/LAN access guard, owner-only (`0600`) token storage, fail-closed Concert Hall router, privacy scanner, and CI harness.
+- `0.2.0` integrates the full offline Roon Companion backend engines and ES2018 web UI authored by the project maintainer, with all host-specific paths, private LAN addresses, private desktop integrations, runtime databases, artwork binaries, and personal library records removed.
+- The Roon adapter interacts with Roon Core solely through the public `roonapi` Python package.
+- Optional AI helpers use standard OpenAI-compatible HTTP chat endpoints configured explicitly by the user (`AI_BASE_URL` / `AI_API_KEY`) and fall back automatically to deterministic local rules when unconfigured or offline.
+- Every commit and working tree is verified by `tools/privacy_scan.py` prior to release.

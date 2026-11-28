@@ -1,0 +1,134 @@
+[
+  {
+    "id": "rp_main",
+    "name": "Radio Paradise 欧美综合无损",
+    "display_title": "Main Mix · Radio Paradise",
+    "url": "http://stream.radioparadise.com/flacm",
+    "brand": "RADIO PARADISE",
+    "tagline": "欧美综合无损 · Radio Paradise",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#1a1426",
+      "#7c2d3a",
+      "#f0c869"
+    ]
+  },
+  {
+    "id": "rp_mellow",
+    "name": "Radio Paradise 欧美抒情无损",
+    "display_title": "Mellow Mix · Radio Paradise",
+    "url": "http://stream.radioparadise.com/mellow-flacm",
+    "brand": "RADIO PARADISE",
+    "tagline": "欧美抒情微醺 · Radio Paradise",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#0d2229",
+      "#1d5c63",
+      "#88e0cf"
+    ]
+  },
+  {
+    "id": "naim_radio",
+    "name": "Naim Radio 无损综合",
+    "url": "http://mscp3.live-streams.nl:8360/flac.flac",
+    "brand": "NAIM RADIO",
+    "tagline": "BRITISH HI-FI · 英国铭牌综合",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#12151f",
+      "#26384d",
+      "#5eead4"
+    ]
+  },
+  {
+    "id": "naim_jazz",
+    "name": "Naim Jazz 无损爵士",
+    "url": "http://mscp3.live-streams.nl:8340/jazz-flac.flac",
+    "brand": "NAIM JAZZ",
+    "tagline": "AUDIOPHILE JAZZ · 爵士发烧台",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#1c1228",
+      "#6d3b1e",
+      "#e8be68"
+    ]
+  },
+  {
+    "id": "naim_classical",
+    "name": "Naim Classical 无损古典",
+    "url": "http://mscp3.live-streams.nl:8250/class-flac.flac",
+    "brand": "NAIM CLASSICAL",
+    "tagline": "CONCERT HALL · 古典音乐厅",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#101829",
+      "#3c2f4d",
+      "#e3c57b"
+    ]
+  },
+  {
+    "id": "fip_radio",
+    "name": "FIP Radio 法国跨界神台",
+    "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+    "brand": "FIP PARIS",
+    "tagline": "RADIO FRANCE · 法国跨界神台",
+    "badge": "HI-FI AAC · ZERO ADS",
+    "colors": [
+      "#24101f",
+      "#7a1f52",
+      "#f9a8d4"
+    ]
+  },
+  {
+    "id": "fip_groove",
+    "name": "FIP Groove 法国灵魂律动",
+    "url": "https://icecast.radiofrance.fr/fipgroove-hifi.aac",
+    "brand": "FIP GROOVE",
+    "tagline": "SOUL · FUNK · R&B 灵魂律动",
+    "badge": "HI-FI AAC · ZERO ADS",
+    "colors": [
+      "#21140d",
+      "#7a3b14",
+      "#fbbf24"
+    ]
+  },
+  {
+    "id": "cinemix",
+    "name": "Cinemix 电影原声配乐",
+    "url": "https://kathy.torontocast.com:1825/stream",
+    "brand": "CINEMIX",
+    "tagline": "FILM SCORES · 电影原声配乐",
+    "badge": "24H OST RADIO",
+    "colors": [
+      "#0d1520",
+      "#1f3a52",
+      "#e6bf67"
+    ]
+  },
+  {
+    "id": "somafm_groove",
+    "name": "SomaFM Groove Salad 氛围电子",
+    "url": "https://ice1.somafm.com/groovesalad-256-mp3",
+    "brand": "GROOVE SALAD",
+    "tagline": "AMBIENT & CHILL · 专注氛围电子",
+    "badge": "256K · ZERO ADS",
+    "colors": [
+      "#0c1f1a",
+      "#195345",
+      "#6ee7b7"
+    ]
+  },
+  {
+    "id": "kexp_903",
+    "name": "KEXP 90.3 西雅图独立摇滚",
+    "url": "https://kexp-mp3-128.streamguys1.com/kexp128.mp3",
+    "brand": "KEXP 90.3",
+    "tagline": "SEATTLE INDIE · 独立摇滚现场",
+    "badge": "INDIE LIVE RADIO",
+    "colors": [
+      "#1c140e",
+      "#7c3210",
+      "#fb923c"
+    ]
+  }
+]

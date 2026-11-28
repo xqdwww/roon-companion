@@ -1,0 +1,970 @@
+"""Audiophile Companion Features Engine (Specs/Booklets, 3-Step Trail,
+Display Instrumental Cue, Weekly 3 Clues, Radio Preview & Filter Bookmarks).
+
+Grounded strictly in user-configured music_root, local SQLite state, SmartRadio
+profiles, and optional Concert Hall guides. Optional AI enrichment calls any
+configured OpenAI-compatible endpoint (AI_BASE_URL / AI_API_KEY / AI_MODEL) and
+falls back instantaneously to deterministic local rules when offline or unset.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import random
+import re
+import threading
+import time
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import mutagen
+import requests
+from mutagen.dsf import DSF
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3
+from mutagen.mp4 import MP4
+
+from .config import Config
+from .daily_album import GENRE_ZH
+from .lyrics_db import norm_key
+from .smart_radio import _norm
+
+LOSSLESS_EXTS = {".flac", ".dsf", ".dff", ".wav", ".aiff", ".alac"}
+BOOKLET_EXTS = {".pdf", ".txt", ".md", ".jpg", ".jpeg", ".png"}
+SKIP_IMAGE_NAMES = {
+    "cover.jpg",
+    "cover.png",
+    "folder.jpg",
+    "folder.png",
+    "front.jpg",
+    "front.png",
+    "albumart.jpg",
+}
+
+MOOD_RULES = {
+    "jazz_night": {"genres": {"jazz", "vocal jazz", "jazz fusion", "blues"}},
+    "classical_hall": {
+        "genres": {"classical", "symphony", "concerto", "chamber music", "orchestral"}
+    },
+    "rain_healing": {
+        "genres": {"folk", "new age", "singer/songwriter", "instrumental", "soundtrack"}
+    },
+    "rock_energy": {
+        "genres": {
+            "rock",
+            "classic rock",
+            "alternative rock",
+            "indie rock",
+            "britpop",
+            "hard rock",
+            "blues rock",
+            "j-rock",
+        }
+    },
+    "ost_cinema": {"genres": {"soundtrack", "video game music", "instrumental"}},
+    "chinese_vocal": {"langs": {"zh", "ja"}, "genres": {"mandopop", "cantopop", "j-pop"}},
+}
+
+
+def call_openai_compat(
+    cfg: Config,
+    prompt: str,
+    *,
+    system: str = "",
+    max_tokens: int = 420,
+    timeout: int = 12,
+) -> tuple[str, str]:
+    """Call an explicitly configured OpenAI-compatible Chat Completions endpoint.
+
+    Returns (text, source) where source is 'ai' or 'local' (empty text).
+    Never connects anywhere unless cfg.ai_base_url is explicitly configured.
+    """
+    base = (cfg.ai_base_url or "").strip().rstrip("/")
+    if not base:
+        return "", "local"
+    endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    headers = {"Content-Type": "application/json"}
+    if cfg.ai_api_key:
+        headers["Authorization"] = f"Bearer {cfg.ai_api_key}"
+    try:
+        resp = requests.post(
+            endpoint,
+            headers=headers,
+            json={
+                "model": cfg.ai_model or "gpt-4o-mini",
+                "messages": messages,
+                "temperature": 0.3,
+                "max_tokens": max_tokens,
+            },
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            txt = (
+                ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            ).strip()
+            if txt:
+                return txt, "ai"
+    except Exception:
+        pass
+    return "", "local"
+
+
+def _extract_json_obj(raw: str) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+        s = re.sub(r"\s*```$", "", s)
+    a, b = s.find("{"), s.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        obj = json.loads(s[a : b + 1])
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+class CompanionFeaturesEngine:
+    def __init__(
+        self,
+        cfg: Config,
+        db: Any,
+        bridge: Any,
+        smart_radio: Any,
+        taste_analyzer: Any,
+        hall_loader: Any = None,
+    ) -> None:
+        self.cfg = cfg
+        self.db = db
+        self.bridge = bridge
+        self.smart_radio = smart_radio
+        self.taste_analyzer = taste_analyzer
+        self.hall_loader = hall_loader
+        self._lock = threading.Lock()
+        self._booklet_tokens: dict[str, str] = {}
+        self._cue_cache: dict[str, dict[str, Any]] = {}
+        self._weekly_path = cfg.state_dir / "weekly_clues.json"
+        self._trail_path = cfg.state_dir / "trail_cache.json"
+        self._trail_cache: dict[str, dict[str, Any]] = self._load_json(self._trail_path)
+        self._guides_cache: dict[str, Any] | None = None
+        self._work_notes_cache: dict[str, Any] | None = None
+        self._guides_loaded_at = 0.0
+
+    @property
+    def music_root(self) -> str:
+        return str(self.cfg.music_root) if self.cfg.music_root else ""
+
+    @staticmethod
+    def _load_json(path: Path) -> dict[str, Any]:
+        try:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+        except Exception:
+            pass
+        return {}
+
+    @staticmethod
+    def _save_json(path: Path, data: dict[str, Any]) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(f".tmp.{os.getpid()}")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _roon_image_map(self) -> dict[str, str]:
+        m: dict[str, str] = {}
+        for a in getattr(self.bridge, "albums_cache", None) or []:
+            na = _norm(a.get("title") or "")
+            if na and a.get("image_key") and na not in m:
+                m[na] = a["image_key"]
+        return m
+
+    def _get_optional_guides(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        now = time.time()
+        if self._guides_cache is not None and (now - self._guides_loaded_at) < 300:
+            return self._guides_cache, self._work_notes_cache or {}
+        guides: dict[str, Any] = {}
+        work_notes: dict[str, Any] = {}
+        if self.cfg.hall_guides and self.cfg.hall_guides.is_file():
+            guides = self._load_json(self.cfg.hall_guides)
+        if self.cfg.hall_work_notes and self.cfg.hall_work_notes.is_file():
+            raw = self._load_json(self.cfg.hall_work_notes)
+            if isinstance(raw.get("notes"), dict):
+                work_notes = raw["notes"]
+            else:
+                work_notes = raw
+        self._guides_cache = guides
+        self._work_notes_cache = work_notes
+        self._guides_loaded_at = now
+        return guides, work_notes
+
+    def _find_local_track_row(
+        self, title: str, artist: str = "", album: str = ""
+    ) -> dict[str, Any] | None:
+        nt = norm_key(title)
+        na = norm_key(artist)
+        nal = norm_key(album)
+        if not nt and not nal:
+            return None
+        with self.db._lock, closing(self.db._conn()) as c:
+            rows = []
+            if nt:
+                rows = c.execute(
+                    "SELECT title, artist, album, genre, path FROM tracks_index "
+                    "WHERE norm_title=? LIMIT 50",
+                    (nt,),
+                ).fetchall()
+                if not rows and len(nt) >= 3:
+                    rows = c.execute(
+                        "SELECT title, artist, album, genre, path FROM tracks_index "
+                        "WHERE norm_title LIKE ? LIMIT 50",
+                        (f"%{nt}%",),
+                    ).fetchall()
+            if not rows and nal:
+                rows = c.execute(
+                    "SELECT title, artist, album, genre, path FROM tracks_index "
+                    "WHERE norm_album=? LIMIT 40",
+                    (nal,),
+                ).fetchall()
+        best = None
+        best_sc = -1
+        for r in rows:
+            p = r["path"] or ""
+            if not p or not os.path.isfile(p):
+                continue
+            sc = 0
+            rn_t = norm_key(r["title"] or "")
+            rn_a = norm_key(r["artist"] or "")
+            rn_al = norm_key(r["album"] or "")
+            if nt and rn_t == nt:
+                sc += 30
+            elif nt and (nt in rn_t or rn_t in nt):
+                sc += 14
+            if nal and rn_al == nal:
+                sc += 28
+            elif nal and (nal in rn_al or rn_al in nal):
+                sc += 14
+            if na and rn_a and (na == rn_a or na in rn_a or rn_a in na):
+                sc += 20
+            if os.path.splitext(p)[1].lower() in LOSSLESS_EXTS:
+                sc += 3
+            if sc > best_sc:
+                best_sc = sc
+                best = dict(r)
+        return best
+
+    def _probe_track_file(self, fp: str) -> dict[str, Any]:
+        ext = os.path.splitext(fp)[1].lower()
+        info: dict[str, Any] = {
+            "format": ext.lstrip(".").upper(),
+            "codec": ext.lstrip(".").upper(),
+            "lossless": ext in LOSSLESS_EXTS,
+            "bits": None,
+            "sample_rate": None,
+            "bitrate_kbps": None,
+            "channels": None,
+            "duration_sec": None,
+            "size_mb": round(os.path.getsize(fp) / (1024 * 1024), 2) if os.path.isfile(fp) else None,
+            "disc": "",
+            "track_no": "",
+            "year": "",
+            "composer": "",
+            "label": "",
+            "genres": [],
+            "comment": "",
+        }
+        try:
+            mf = mutagen.File(fp)
+            if mf is not None and getattr(mf, "info", None) is not None:
+                mi = mf.info
+                info["duration_sec"] = round(float(getattr(mi, "length", 0) or 0), 1)
+                sr = getattr(mi, "sample_rate", None)
+                if sr:
+                    info["sample_rate"] = int(sr)
+                bits = getattr(mi, "bits_per_sample", None)
+                if bits:
+                    info["bits"] = int(bits)
+                br = getattr(mi, "bitrate", None)
+                if br:
+                    info["bitrate_kbps"] = int(round(br / 1000.0))
+                ch = getattr(mi, "channels", None)
+                if ch:
+                    info["channels"] = int(ch)
+                if ext == ".dsf":
+                    info["codec"] = "DSD"
+                    info["bits"] = 1
+                elif ext == ".m4a":
+                    codec_s = str(getattr(mi, "codec", "") or "").lower()
+                    if "alac" in codec_s:
+                        info["codec"] = "ALAC"
+                        info["lossless"] = True
+                    else:
+                        info["codec"] = "AAC"
+                        info["lossless"] = False
+            if ext == ".flac":
+                m = FLAC(fp)
+                info["disc"] = str((m.get("discnumber") or [""])[0])
+                info["track_no"] = str((m.get("tracknumber") or [""])[0])
+                info["year"] = str((m.get("date") or m.get("year") or [""])[0])[:10]
+                info["composer"] = str((m.get("composer") or [""])[0])
+                info["label"] = str(
+                    (m.get("organization") or m.get("label") or m.get("publisher") or [""])[0]
+                )
+                info["genres"] = [str(g) for g in (m.get("genre") or [])]
+                info["comment"] = str((m.get("comment") or m.get("description") or [""])[0])[:300]
+            elif ext == ".m4a":
+                m = MP4(fp)
+                t = m.tags or {}
+                if t.get("disk"):
+                    d0 = t["disk"][0]
+                    info["disc"] = (
+                        f"{d0[0]}/{d0[1]}" if isinstance(d0, tuple) and d0[1] else str(d0[0] if isinstance(d0, tuple) else d0)
+                    )
+                if t.get("trkn"):
+                    t0 = t["trkn"][0]
+                    info["track_no"] = (
+                        f"{t0[0]}/{t0[1]}" if isinstance(t0, tuple) and t0[1] else str(t0[0] if isinstance(t0, tuple) else t0)
+                    )
+                info["year"] = str((t.get("\xa9day") or [""])[0])[:10]
+                info["composer"] = str((t.get("\xa9wrt") or [""])[0])
+                info["genres"] = [str(g) for g in (t.get("\xa9gen") or [])]
+                info["comment"] = str((t.get("\xa9cmt") or [""])[0])[:300]
+            elif ext in (".mp3", ".dsf"):
+                t = ID3(fp) if ext == ".mp3" else (DSF(fp).tags or {})
+                info["disc"] = str(t.get("TPOS") or "")
+                info["track_no"] = str(t.get("TRCK") or "")
+                info["year"] = str(t.get("TDRC") or t.get("TYER") or "")[:10]
+                info["composer"] = str(t.get("TCOM") or "")
+                info["label"] = str(t.get("TPUB") or "")
+                if t.get("TCON"):
+                    info["genres"] = [str(g) for g in getattr(t["TCON"], "text", [])]
+        except Exception:
+            pass
+
+        clean_g: list[str] = []
+        for g in info["genres"]:
+            for part in re.split(r"[;]", g):
+                ps = part.strip()
+                if ps and ps not in clean_g:
+                    clean_g.append(ps)
+        info["genres"] = clean_g
+
+        parts = [info["codec"]]
+        if info["bits"] and info["sample_rate"]:
+            if info["codec"] == "DSD":
+                dsd_n = round(info["sample_rate"] / 44100.0)
+                parts.append(
+                    f"DSD{dsd_n}"
+                    if dsd_n in (64, 128, 256, 512)
+                    else f"{round(info['sample_rate']/1_000_000.0, 2)}MHz"
+                )
+            else:
+                khz = f"{info['sample_rate']/1000.0:.1f}".rstrip("0").rstrip(".")
+                parts.append(f"{info['bits']}-bit / {khz}kHz")
+        elif info["bitrate_kbps"]:
+            parts.append(f"{info['bitrate_kbps']} kbps")
+        info["spec_badge"] = " · ".join(parts)
+        return info
+
+    def _register_booklet(self, fp: str) -> str | None:
+        if not self.music_root:
+            return None
+        real_root = os.path.realpath(self.music_root)
+        real_fp = os.path.realpath(fp)
+        if not real_fp.startswith(real_root + os.sep) or not os.path.isfile(real_fp):
+            return None
+        tok = hashlib.sha256(real_fp.encode("utf-8")).hexdigest()[:20]
+        with self._lock:
+            self._booklet_tokens[tok] = real_fp
+        return tok
+
+    def resolve_booklet_file(self, token: str) -> tuple[str, str, str] | None:
+        if not self.music_root or not token or not re.fullmatch(r"[0-9a-f]{16,32}", token):
+            return None
+        with self._lock:
+            real_fp = self._booklet_tokens.get(token)
+        if not real_fp:
+            return None
+        real_root = os.path.realpath(self.music_root)
+        if not real_fp.startswith(real_root + os.sep) or not os.path.isfile(real_fp):
+            return None
+        ext = os.path.splitext(real_fp)[1].lower()
+        mime_map = {
+            ".pdf": "application/pdf",
+            ".txt": "text/plain; charset=utf-8",
+            ".md": "text/plain; charset=utf-8",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+        }
+        return real_fp, mime_map.get(ext, "application/octet-stream"), os.path.basename(real_fp)
+
+    def _scan_album_booklets(self, track_fp: str) -> list[dict[str, Any]]:
+        if not track_fp or not self.music_root:
+            return []
+        dp = os.path.dirname(track_fp)
+        search_dirs = [dp]
+        if re.match(r"^(?:cd|disc|disk|vol\.?)\s*\d+", os.path.basename(dp), re.I):
+            search_dirs.append(os.path.dirname(dp))
+        found: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for d in search_dirs:
+            if not os.path.isdir(d):
+                continue
+            try:
+                entries = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for fn in entries:
+                if fn.startswith("."):
+                    continue
+                low = fn.lower()
+                ext = os.path.splitext(low)[1]
+                if ext not in BOOKLET_EXTS or low in SKIP_IMAGE_NAMES:
+                    continue
+                if ext in (".jpg", ".jpeg", ".png") and not re.search(
+                    r"booklet|liner|scan|back|inside|inlay|tray|cd|page|p\d", low
+                ):
+                    continue
+                fp = os.path.join(d, fn)
+                if not os.path.isfile(fp) or fp in seen:
+                    continue
+                seen.add(fp)
+                tok = self._register_booklet(fp)
+                if tok:
+                    found.append(
+                        {
+                            "name": fn,
+                            "kind": "PDF Booklet"
+                            if ext == ".pdf"
+                            else ("Liner Notes" if ext in (".txt", ".md") else "Scan"),
+                            "size_kb": max(1, int(round(os.path.getsize(fp) / 1024.0))),
+                            "url": f"/api/booklet/{tok}",
+                        }
+                    )
+                if len(found) >= 8:
+                    return found
+        return found
+
+    def get_track_specs(
+        self, title: str, artist: str = "", album: str = "", zone_name: str = ""
+    ) -> dict[str, Any]:
+        row = self._find_local_track_row(title, artist, album)
+        prof = self.smart_radio._find_profile(album, artist) if (self.smart_radio and album) else {}
+        specs = None
+        booklets: list[dict[str, Any]] = []
+        zone = (prof.get("zone") if prof else "") or ""
+        if row and row.get("path"):
+            specs = self._probe_track_file(row["path"])
+            booklets = self._scan_album_booklets(row["path"])
+            zone = row.get("genre") or zone
+
+        output_info = None
+        try:
+            st = self.bridge.get_full_state() if hasattr(self.bridge, "get_full_state") else self.bridge.state()
+            for z in st.get("zones") or []:
+                if (zone_name and z.get("name") == zone_name) or (
+                    not zone_name and z.get("state") == "playing"
+                ):
+                    outs = z.get("outputs") or []
+                    output_info = {
+                        "zone_name": z.get("name") or "",
+                        "outputs": [o.get("name") for o in outs if o.get("name")],
+                        "note": "文件规格来自本地原始音轨；Roon 实际输出信号路径请以端点设置为准",
+                    }
+                    break
+        except Exception:
+            pass
+
+        genres = (specs.get("genres") if specs else None) or (prof.get("genres") if prof else None) or []
+        genres_zh = [f"{g} · {GENRE_ZH[g]}" if g in GENRE_ZH else g for g in genres]
+        return {
+            "ok": True,
+            "found_local": bool(specs),
+            "title": title,
+            "artist": artist or (row.get("artist") if row else "") or (prof.get("artist") if prof else ""),
+            "album": album or (row.get("album") if row else "") or (prof.get("roon_title") if prof else ""),
+            "partition": zone,
+            "year": (specs.get("year") if specs else "")
+            or (str(prof.get("year")) if prof and prof.get("year") else ""),
+            "composer": (specs.get("composer") if specs else "") or (prof.get("composer") if prof else ""),
+            "label": specs.get("label") if specs else "",
+            "genres": genres_zh,
+            "file_specs": specs,
+            "output_info": output_info,
+            "booklets": booklets,
+            "guide_note": None,
+        }
+
+    def build_discovery_trail(
+        self, title: str, artist: str = "", album: str = "", use_ai: bool = True
+    ) -> dict[str, Any]:
+        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+            self.smart_radio.build_profiles(False)
+        profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
+        if not profs:
+            return {
+                "ok": True,
+                "seed": {"title": title, "artist": artist, "album": album},
+                "steps": [],
+                "source": "local",
+            }
+
+        seed = self.smart_radio._find_profile(album, artist)
+        seed_key = seed.get("key") or _norm(album)
+        cache_key = f"{seed_key}|{_norm(artist)}|{_norm(title)}"
+        cached = self._trail_cache.get(cache_key)
+        if cached and (time.time() - float(cached.get("ts") or 0)) < 7 * 86400:
+            return cached["data"]
+
+        img_map = self._roon_image_map()
+        seed_art = _norm(seed.get("artist") or artist)
+        seed_comp = _norm(seed.get("composer") or "")
+        seed_tokens = [
+            _norm(p)
+            for p in re.split(r"[/,&、;]|feat\.?|with|and", str(seed.get("artist") or artist), flags=re.I)
+            if len(_norm(p)) >= 2
+        ]
+
+        picked_keys = {seed_key}
+        steps: list[dict[str, Any]] = []
+
+        def _make_step(p: dict[str, Any], step_no: int, bridge_type: str, default_reason: str) -> dict[str, Any]:
+            return {
+                "step": step_no,
+                "bridge_type": bridge_type,
+                "album": p.get("roon_title") or "",
+                "artist": p.get("artist") or "",
+                "year": p.get("year"),
+                "zone": p.get("zone") or "",
+                "genres": list(p.get("genres") or [])[:3],
+                "track_count": p.get("track_count") or 0,
+                "image_key": img_map.get(p.get("key") or "", ""),
+                "reason": default_reason,
+            }
+
+        same_art_cands = []
+        for k, p in profs.items():
+            if k in picked_keys:
+                continue
+            pa = p.get("norm_artist") or ""
+            pc = _norm(p.get("composer") or "")
+            if seed_art and pa == seed_art:
+                same_art_cands.append((3, "同艺人不同时期", p))
+            elif any(tok in pa for tok in seed_tokens if len(tok) >= 3):
+                same_art_cands.append((2, "关联成员 / 合作组合", p))
+            elif seed_comp and len(seed_comp) >= 3 and pc and (seed_comp in pc or pc in seed_comp):
+                same_art_cands.append((2, "同作曲家另一演绎", p))
+        if same_art_cands:
+            same_art_cands.sort(
+                key=lambda x: (-x[0], abs((x[2].get("year") or 2000) - (seed.get("year") or 2000)))
+            )
+            _, btype, p1 = same_art_cands[0]
+            picked_keys.add(p1["key"])
+            yr_txt = f"（{p1['year']}）" if p1.get("year") else ""
+            steps.append(_make_step(p1, 1, btype, f"沿 {p1['artist']} 线索延伸至《{p1['roon_title']}》{yr_txt}"))
+
+        scored = []
+        recent_arts = {seed_art} if seed_art else set()
+        for k, p in profs.items():
+            if k in picked_keys:
+                continue
+            sc, rs = self.smart_radio.score_candidate(seed, p, picked_keys, recent_arts)
+            if sc > 10:
+                scored.append((sc, rs, p))
+        scored.sort(key=lambda x: -x[0])
+
+        if scored:
+            _, _, p2 = scored[0]
+            picked_keys.add(p2["key"])
+            recent_arts.add(p2.get("norm_artist") or "")
+            g_str = " / ".join((p2.get("genres") or [])[:2]) or p2.get("zone")
+            steps.append(_make_step(p2, len(steps) + 1, "听感近邻", f"同属 {g_str} 声场语境，衔接当前唱片氛围"))
+
+        for _, _, p in scored[1:20]:
+            if len(steps) >= 3:
+                break
+            if p["key"] in picked_keys:
+                continue
+            if p.get("norm_artist") in recent_arts and len(scored) > 5:
+                continue
+            picked_keys.add(p["key"])
+            recent_arts.add(p.get("norm_artist") or "")
+            lbl = "现场实录延伸" if p.get("is_live") else "深度馆藏漫游"
+            steps.append(_make_step(p, len(steps) + 1, lbl, "继续深入同声场脉络，拓展馆藏聆听"))
+
+        source = "local"
+        if use_ai and steps and self.cfg.ai_base_url:
+            ai_prompt = (
+                "你是唱片馆策展人。请严格基于以下本地馆藏信息，为每一步写一句不超过 26 字的中文衔接理由，"
+                '绝不编造未给出的事实。只输出合法 JSON：{"reasons":["步骤1理由","步骤2理由","步骤3理由"]}\n'
+                f"当前：{artist}《{album}》（曲目：{title}）\n"
+                + "\n".join(
+                    f"步骤{s['step']}（{s['bridge_type']}）：{s['artist']}《{s['album']}》"
+                    for s in steps
+                )
+            )
+            raw, src = call_openai_compat(self.cfg, ai_prompt, max_tokens=260, timeout=10)
+            obj = _extract_json_obj(raw)
+            if obj and isinstance(obj.get("reasons"), list):
+                for i, s in enumerate(steps):
+                    if i < len(obj["reasons"]) and isinstance(obj["reasons"][i], str) and len(obj["reasons"][i].strip()) >= 6:
+                        s["reason"] = obj["reasons"][i].strip()[:60]
+                source = src
+
+        res = {
+            "ok": True,
+            "seed": {"title": title, "artist": artist, "album": album, "zone": seed.get("zone") or ""},
+            "steps": steps,
+            "source": source,
+        }
+        self._trail_cache[cache_key] = {"ts": time.time(), "data": res}
+        if len(self._trail_cache) > 120:
+            for ok_k, _ in sorted(self._trail_cache.items(), key=lambda x: x[1].get("ts", 0))[:30]:
+                self._trail_cache.pop(ok_k, None)
+        self._save_json(self._trail_path, self._trail_cache)
+        return res
+
+    def get_instrumental_cue(self, title: str, artist: str = "", album: str = "") -> dict[str, Any]:
+        key = f"{norm_key(title)}|{norm_key(artist)}|{norm_key(album)}"
+        if not norm_key(title):
+            return {"ok": True, "cue": "", "source_label": ""}
+        if key in self._cue_cache:
+            return self._cue_cache[key]
+
+        specs = self.get_track_specs(title, artist, album)
+        fs = specs.get("file_specs") or {}
+        cue = ""
+        source_label = ""
+        if fs.get("comment") and len(fs["comment"]) >= 12:
+            cue = fs["comment"][:68]
+            source_label = "随碟内嵌注释"
+        elif specs.get("composer") or specs.get("year") or specs.get("genres"):
+            bits = []
+            if specs.get("composer"):
+                bits.append(f"作曲 {specs['composer']}")
+            if specs.get("year"):
+                bits.append(f"{specs['year']} 年")
+            if specs.get("genres"):
+                bits.append(" / ".join(specs["genres"][:2]))
+            cue = " · ".join(bits)[:68]
+            source_label = "曲目资料"
+
+        res = {
+            "ok": True,
+            "cue": cue,
+            "source_label": source_label if cue else "",
+            "composer": specs.get("composer") or "",
+            "year": specs.get("year") or "",
+            "spec_badge": fs.get("spec_badge") or "",
+            "has_booklet": bool(specs.get("booklets")),
+            "ai_source": "local",
+        }
+        if len(self._cue_cache) > 200:
+            self._cue_cache.clear()
+        self._cue_cache[key] = res
+        return res
+
+    def get_weekly_three_clues(self, force: bool = False) -> dict[str, Any]:
+        iso = datetime.date.today().isocalendar()
+        week_id = f"{iso[0]}-W{iso[1]:02d}"
+        saved = self._load_json(self._weekly_path)
+        if not force and saved.get("week_id") == week_id and saved.get("clues"):
+            return saved
+
+        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+            self.smart_radio.build_profiles(False)
+        profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
+        img_map = self._roon_image_map()
+
+        last_played_alb: dict[str, int] = {}
+        art_plays: dict[str, int] = defaultdict(int)
+        with self.db._lock, closing(self.db._conn()) as c:
+            for r in c.execute(
+                "SELECT played_at, artist, album FROM play_history ORDER BY played_at DESC"
+            ).fetchall():
+                nal = _norm(r["album"] or "")
+                na = _norm(r["artist"] or "")
+                if nal and nal not in last_played_alb:
+                    last_played_alb[nal] = int(r["played_at"] or 0)
+                if na:
+                    art_plays[na] += 1
+
+        now_ts = int(time.time())
+        cutoff_60d = now_ts - 60 * 86400
+
+        dormant_pool = []
+        for k, p in profs.items():
+            lp = last_played_alb.get(k, 0)
+            if lp and lp > cutoff_60d:
+                continue
+            if (p.get("track_count") or 0) < 3:
+                continue
+            weight = 10 + min(30, art_plays.get(p.get("norm_artist") or "", 0) * 5)
+            dormant_pool.append((weight, lp, p))
+        dormant_pool.sort(key=lambda x: -x[0])
+
+        clues: list[dict[str, Any]] = []
+        if dormant_pool:
+            _, lp, p1 = random.choice(dormant_pool[:20])
+            days_ago = int((now_ts - lp) / 86400) if lp else None
+            clues.append(
+                {
+                    "kind": "rediscover",
+                    "badge": "馆藏久未听",
+                    "title": p1.get("roon_title") or "",
+                    "artist": p1.get("artist") or "",
+                    "album": p1.get("roon_title") or "",
+                    "year": p1.get("year"),
+                    "zone": p1.get("zone") or "",
+                    "image_key": img_map.get(p1.get("key") or "", ""),
+                    "note": f"已有 {days_ago} 天未重温（{p1.get('track_count')} 曲）"
+                    if days_ago
+                    else f"馆藏尚未在此重温（{p1.get('track_count')} 曲）",
+                }
+            )
+
+        favs = self.db.list_favorites(limit=80) or []
+        random.shuffle(favs)
+        with self.db._lock, closing(self.db._conn()) as c:
+            for f in favs[:40]:
+                nt = norm_key(f.get("title") or "")
+                if not nt:
+                    continue
+                rows = c.execute(
+                    "SELECT title, artist, album, genre, path FROM tracks_index WHERE norm_title=? LIMIT 10",
+                    (nt,),
+                ).fetchall()
+                hit = None
+                for r in rows:
+                    p = r["path"] or ""
+                    ext = os.path.splitext(p)[1].lower()
+                    if ext in LOSSLESS_EXTS and os.path.isfile(p):
+                        hit = (r, ext)
+                        break
+                if hit:
+                    r, ext = hit
+                    clues.append(
+                        {
+                            "kind": "heart_local",
+                            "badge": "红心本地无损版",
+                            "title": r["title"] or f.get("title") or "",
+                            "artist": r["artist"] or f.get("artist") or "",
+                            "album": r["album"] or "",
+                            "zone": r["genre"] or "",
+                            "format": ext.lstrip(".").upper(),
+                            "image_key": img_map.get(_norm(r["album"] or ""), ""),
+                            "note": f"红心曲目本地已存 {ext.lstrip('.').upper()} 无损（《{r['album']}》）",
+                        }
+                    )
+                    break
+
+        if self.taste_analyzer:
+            try:
+                rep = self.taste_analyzer.analyze(force=False) or {}
+                recs = rep.get("recommendations") or []
+                if recs:
+                    r0 = random.choice(recs[: min(4, len(recs))]) if force else recs[0]
+                    clues.append(
+                        {
+                            "kind": "missing_gem",
+                            "badge": "馆藏待补新碟",
+                            "title": r0.get("album") or "",
+                            "artist": r0.get("artist") or "",
+                            "album": r0.get("album") or "",
+                            "year": r0.get("year") or "",
+                            "cover_url": r0.get("cover_url") or "",
+                            "note": r0.get("reason") or "结合近期听感匹配到的库外唱片",
+                        }
+                    )
+            except Exception:
+                pass
+
+        thread_note = "先从手边已有的馆藏重温起，再决定要不要探索库外新碟。"
+        ai_src = "local"
+        if len(clues) >= 2 and self.cfg.ai_base_url:
+            lines = "\n".join(f"- {c['badge']}：{c['artist']}《{c['title']}》" for c in clues)
+            ai_txt, src = call_openai_compat(
+                self.cfg,
+                "请用一句 28～50 字干练中文串起以下本周听碟线索（不编造事实）：\n" + lines,
+                max_tokens=120,
+                timeout=9,
+            )
+            ai_txt = re.sub(r"[\r\n]+", " ", ai_txt).strip().strip("「」\"'")
+            if 14 <= len(ai_txt) <= 80:
+                thread_note = ai_txt
+                ai_src = src
+
+        res = {
+            "ok": True,
+            "week_id": week_id,
+            "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "thread_note": thread_note,
+            "source": ai_src,
+            "clues": clues,
+        }
+        self._save_json(self._weekly_path, res)
+        return res
+
+    def preview_local_radio(
+        self,
+        mood_id: str = "",
+        genre: str = "",
+        mode: str = "album",
+        locked_keys: list[str] | None = None,
+        exclude_keys: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+            self.smart_radio.build_profiles(False)
+        profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
+        img_map = self._roon_image_map()
+
+        locked_list = [k for k in (locked_keys or []) if k in profs][:5]
+        locked_set = set(locked_list)
+        excl_set = set(exclude_keys or [])
+
+        recent_arts: set[str] = set()
+        recent_albs: set[str] = set()
+        with self.db._lock, closing(self.db._conn()) as c:
+            for r in c.execute(
+                "SELECT artist, album FROM play_history ORDER BY id DESC LIMIT 12"
+            ).fetchall():
+                if r["artist"]:
+                    recent_arts.add(_norm(r["artist"]))
+                if r["album"]:
+                    recent_albs.add(_norm(r["album"]))
+
+        rule = MOOD_RULES.get(mood_id) if mood_id else None
+        g_low = (genre or "").strip().lower()
+
+        pool = []
+        for k, p in profs.items():
+            if k in locked_set or k in excl_set:
+                continue
+            p_genres = {g.lower() for g in (p.get("genres") or [])}
+            if g_low and g_low not in p_genres:
+                continue
+            if rule:
+                ok_l = (not rule.get("langs")) or (p.get("lang") in rule["langs"])
+                ok_g = (not rule.get("genres")) or bool(p_genres & rule["genres"])
+                if not (ok_g or (rule.get("langs") and ok_l)):
+                    continue
+            pool.append(p)
+
+        fresh = [p for p in pool if p.get("norm_artist") not in recent_arts and p.get("key", "") not in recent_albs]
+        candidates_src = fresh if len(fresh) >= 8 else pool
+        random.shuffle(candidates_src)
+
+        selected_profs = [profs[k] for k in locked_list]
+        used_arts = {p.get("norm_artist") for p in selected_profs if p.get("norm_artist")}
+        for p in candidates_src:
+            if len(selected_profs) >= 5:
+                break
+            na = p.get("norm_artist") or ""
+            if na and na in used_arts and len(candidates_src) > 8:
+                continue
+            selected_profs.append(p)
+            if na:
+                used_arts.add(na)
+
+        items = []
+        total_min = 0
+        for p in selected_profs:
+            tc = int(p.get("track_count") or 8)
+            est_min = max(12, min(95, int(round(tc * 4.5))))
+            total_min += est_min
+            items.append(
+                {
+                    "key": p["key"],
+                    "album": p.get("roon_title") or "",
+                    "artist": p.get("artist") or "",
+                    "year": p.get("year"),
+                    "zone": p.get("zone") or "",
+                    "genres": list(p.get("genres") or [])[:2],
+                    "track_count": tc,
+                    "est_minutes": est_min,
+                    "image_key": img_map.get(p["key"], ""),
+                    "locked": p["key"] in locked_set,
+                }
+            )
+
+        return {
+            "ok": True,
+            "mood_id": mood_id,
+            "genre": genre,
+            "mode": "shuffle" if mode == "shuffle" else "album",
+            "total_minutes": total_min,
+            "pool_size": len(pool),
+            "items": items,
+        }
+
+    def run_filter_bookmark(self, criteria: dict[str, Any]) -> dict[str, Any]:
+        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+            self.smart_radio.build_profiles(False)
+        profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
+        img_map = self._roon_image_map()
+
+        zone_f = str(criteria.get("zone") or "").strip()
+        genre_f = str(criteria.get("genre") or "").strip().lower()
+        query_f = str(criteria.get("query") or "").strip().lower()
+        unplayed_days = int(criteria.get("unplayed_days") or 0)
+        lossless_only = bool(criteria.get("lossless_only", False))
+
+        last_played: dict[str, int] = {}
+        with self.db._lock, closing(self.db._conn()) as c:
+            for r in c.execute("SELECT played_at, album FROM play_history ORDER BY played_at DESC").fetchall():
+                nal = _norm(r["album"] or "")
+                if nal and nal not in last_played:
+                    last_played[nal] = int(r["played_at"] or 0)
+
+        now_ts = int(time.time())
+        cutoff = now_ts - unplayed_days * 86400 if unplayed_days > 0 else 0
+        hits = []
+        for k, p in profs.items():
+            if zone_f and p.get("zone") != zone_f:
+                continue
+            p_genres = [g.lower() for g in (p.get("genres") or [])]
+            if genre_f and genre_f not in p_genres:
+                continue
+            if query_f:
+                blob = f"{p.get('roon_title','')} {p.get('artist','')} {p.get('composer','')} {' '.join(p.get('genres') or [])}".lower()
+                if query_f not in blob:
+                    continue
+            lp = last_played.get(k, 0)
+            if cutoff and lp and lp > cutoff:
+                continue
+            if lossless_only and p.get("lossless") is False:
+                continue
+            days_u = int((now_ts - lp) / 86400) if lp else None
+            hits.append(
+                {
+                    "key": k,
+                    "album": p.get("roon_title") or "",
+                    "artist": p.get("artist") or "",
+                    "year": p.get("year"),
+                    "zone": p.get("zone") or "",
+                    "genres": list(p.get("genres") or [])[:3],
+                    "track_count": p.get("track_count") or 0,
+                    "image_key": img_map.get(k, ""),
+                    "days_unplayed": days_u,
+                }
+            )
+
+        hits.sort(key=lambda x: (0 if x["days_unplayed"] is None else 1, -(x["days_unplayed"] or 0), x["album"]))
+        return {"ok": True, "total": len(hits), "albums": hits[:48]}

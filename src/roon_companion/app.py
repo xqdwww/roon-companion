@@ -1,22 +1,154 @@
-"""HTTP application. Importing this module never connects to Roon or scans a library."""
+"""FastAPI application for Roon Companion, OLED Display, and optional Concert Hall.
+
+Importing this module never connects to Roon, opens sockets, or scans a music library.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import io
+import json
+import os
+import re
 import secrets
+import shutil
+import socket
+import tempfile
+import threading
+import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Thread
+from typing import Optional
 from urllib.request import urlopen
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+import qrcode
+import requests
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
-from .bridge import RoonBridge
+from .bridge import MOOD_SCENES, RoonBridge
+from .classical_search import classical_index
+from .companion_features import CompanionFeaturesEngine
 from .config import Config, load_config
+from .daily_album import DailyAlbumCurator
+from .lyrics_db import CompanionDB, norm_key
+from .radio_playlists import NATIVE_STATIONS, NativeRadioManager
+from .smart_radio import SmartRadioEngine
+from .taste_analyzer import TasteAnalyzerEngine
 
 STATIC = Path(__file__).parent / "static"
 ACTIONS = {"play", "pause", "playpause", "stop", "next", "previous"}
+
+_ASSET_TOKEN_PREFIXES = (
+    "/api/cover/",
+    "/api/art/",
+    "/api/qr",
+    "/api/daily_album/cover/",
+    "/api/booklet/",
+)
+
+_NATIVE_STATION_STYLE = {
+    "hits": ("linear-gradient(135deg,#7c2d12,#d97706)", "🔥"),
+    "deep_cuts": ("linear-gradient(135deg,#1e3a5f,#0284c7)", "💎"),
+    "new_arrivals": ("linear-gradient(135deg,#3b1d5a,#9333ea)", "✨"),
+    "live": ("linear-gradient(135deg,#6b1025,#e11d48)", "🎤"),
+    "chinese": ("linear-gradient(135deg,#5b1e31,#c05621)", "🎙"),
+    "japan": ("linear-gradient(135deg,#312e81,#ec4899)", "🌸"),
+    "western": ("linear-gradient(135deg,#3f2305,#b45309)", "🎸"),
+    "groove": ("linear-gradient(135deg,#134e4a,#0d9488)", "🎧"),
+    "jazz": ("linear-gradient(135deg,#3b1f0e,#b7791f)", "🎷"),
+    "classical": ("linear-gradient(135deg,#1c2b24,#9a7b3b)", "🎻"),
+    "ost": ("linear-gradient(135deg,#0f2027,#2c5364)", "🎬"),
+}
+
+_SEARCH_ALIASES = [
+    ("肖邦", "chopin", "frédéric chopin"),
+    ("贝多芬", "beethoven", "ludwig van beethoven"),
+    ("莫扎特", "mozart", "wolfgang amadeus mozart"),
+    ("巴赫", "bach", "johann sebastian bach"),
+    ("勃拉姆斯", "brahms", "johannes brahms"),
+    ("柴可夫斯基", "tchaikovsky", "pyotr ilyich tchaikovsky"),
+    ("拉赫玛尼诺夫", "rachmaninoff", "rachmaninov"),
+    ("马勒", "mahler", "gustav mahler"),
+    ("德彪西", "debussy", "claude debussy"),
+    ("拉威尔", "ravel", "maurice ravel"),
+    ("舒伯特", "schubert", "franz schubert"),
+    ("舒曼", "schumann", "robert schumann"),
+    ("海顿", "haydn", "joseph haydn"),
+    ("维瓦尔第", "vivaldi", "antonio vivaldi"),
+    ("门德尔松", "mendelssohn", "felix mendelssohn"),
+    ("李斯特", "liszt", "franz liszt"),
+    ("瓦格纳", "wagner", "richard wagner"),
+    ("德沃夏克", "dvorak", "antonin dvorak"),
+    ("普契尼", "puccini", "giacomo puccini"),
+    ("威尔第", "verdi", "giuseppe verdi"),
+    ("肖斯塔科维奇", "shostakovich", "dmitri shostakovich"),
+    ("普罗科菲耶夫", "prokofiev", "sergei prokofiev"),
+    ("斯特拉文斯基", "stravinsky", "igor stravinsky"),
+    ("西贝柳斯", "sibelius", "jean sibelius"),
+    ("布鲁克纳", "bruckner", "anton bruckner"),
+    ("施特劳斯", "strauss", "richard strauss"),
+    ("帕格尼尼", "paganini", "niccolo paganini"),
+    ("圣桑", "saint saens", "camille saint-saens"),
+    ("格里格", "grieg", "edvard grieg"),
+    ("亨德尔", "handel", "george frideric handel"),
+    ("埃尔加", "elgar", "edward elgar"),
+    ("久石让", "joe hisaishi", "hisaishi"),
+    ("坂本龙一", "ryuichi sakamoto", "sakamoto"),
+    ("莫里康内", "ennio morricone", "morricone"),
+    ("汉斯季默", "hans zimmer", "zimmer"),
+    ("约翰威廉姆斯", "john williams"),
+    ("卡拉扬", "karajan", "herbert von karajan"),
+    ("阿格里奇", "argerich", "martha argerich"),
+    ("古尔德", "gould", "glenn gould"),
+    ("霍洛维茨", "horowitz", "vladimir horowitz"),
+    ("阿巴多", "abbado", "claudio abbado"),
+    ("伯恩斯坦", "bernstein", "leonard bernstein"),
+    ("王菲", "faye wong"),
+    ("张国荣", "leslie cheung"),
+    ("陈奕迅", "eason chan"),
+    ("周杰伦", "jay chou"),
+    ("林忆莲", "sandy lam"),
+    ("邓丽君", "teresa teng"),
+    ("蔡琴", "tsai chin"),
+    ("陶喆", "david tao"),
+    ("孙燕姿", "stefanie sun"),
+    ("林俊杰", "jj lin"),
+    ("方大同", "khalil fong"),
+    ("陈绮贞", "cheer chen"),
+    ("伍佰", "wu bai"),
+    ("李宗盛", "jonathan lee"),
+    ("罗大佑", "lo ta-yu"),
+]
+
+_CLASSICAL_GENRES = {"classical", "orchestral", "symphony", "concerto", "chamber music", "opera", "choral"}
+_JAZZ_GENRES = {"jazz", "vocal jazz", "jazz fusion"}
+_ROCK_FAMILY = {
+    "rock",
+    "classic rock",
+    "hard rock",
+    "indie rock",
+    "alternative rock",
+    "progressive rock",
+    "blues rock",
+    "folk rock",
+    "britpop",
+    "j-rock",
+    "metal",
+}
+_POP_FAMILY = {"pop", "mandopop", "cantopop", "j-pop", "vocal", "singer/songwriter", "r&b", "soul", "folk"}
+_OST_FAMILY = {"soundtrack", "video game music"}
+_PARENT_TO_CHILDREN = {
+    "rock": _ROCK_FAMILY,
+    "pop": _POP_FAMILY,
+    "jazz": _JAZZ_GENRES,
+    "classical": _CLASSICAL_GENRES,
+    "soundtrack": _OST_FAMILY,
+}
 
 
 class ControlBody(BaseModel):
@@ -26,20 +158,411 @@ class ControlBody(BaseModel):
 
 class VolumeBody(BaseModel):
     output_id: str = Field(min_length=1, max_length=200)
-    percent: int = Field(ge=0, le=100)
+    percent: Optional[int] = Field(default=None, ge=0, le=100)
+    value: Optional[float] = None
+    method: str = "absolute"
+
+
+def _get_lan_ip(bind: str) -> str:
+    if bind in {"127.0.0.1", "::1", "localhost"}:
+        return "127.0.0.1"
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def _render_pwa_icon_png() -> bytes:
+    im = Image.new("RGB", (512, 512), (14, 15, 22))
+    dr = ImageDraw.Draw(im)
+    dr.ellipse((46, 46, 466, 466), fill=(26, 28, 38), outline=(212, 175, 55), width=8)
+    dr.ellipse((96, 96, 416, 416), outline=(65, 68, 86), width=3)
+    dr.ellipse((136, 136, 376, 376), outline=(55, 58, 76), width=2)
+    dr.ellipse((186, 186, 326, 326), fill=(212, 175, 55))
+    dr.ellipse((238, 238, 274, 274), fill=(14, 15, 22))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _expand_search_terms(q: str) -> list[str]:
+    clean = (q or "").strip()
+    if not clean:
+        return []
+    out = [clean]
+    nq = norm_key(clean)
+    for grp in _SEARCH_ALIASES:
+        norms = [norm_key(x) for x in grp]
+        if any(nq == g or (len(nq) >= 2 and (nq in g or g in nq)) for g in norms if g):
+            for alias in grp:
+                if alias not in out:
+                    out.append(alias)
+    return out[:6]
+
+
+def _score_text_match(text: str, terms: list[str]) -> int:
+    nt = norm_key(text)
+    if not nt:
+        return 0
+    best = 0
+    for idx, term in enumerate(terms):
+        nq = norm_key(term)
+        if not nq:
+            continue
+        boost = 8 if idx == 0 else 0
+        if nt == nq:
+            best = max(best, 100 + boost)
+        elif nt.startswith(nq):
+            best = max(best, 80 + boost)
+        elif nq in nt:
+            best = max(best, 60 + boost)
+    return best
+
+
+def _genre_matches_profile(target_genre: str, prof: dict) -> bool:
+    tg = (target_genre or "").strip().lower()
+    if not tg or not prof:
+        return True
+    nas_gs = {str(g).strip().lower() for g in (prof.get("genres") or []) if g}
+    if nas_gs:
+        if tg in nas_gs:
+            return True
+        children = _PARENT_TO_CHILDREN.get(tg)
+        if children and (nas_gs & children):
+            return True
+        return False
+    return True
+
+
+def _search_public_catalog(q: str, limit: int = 8) -> dict:
+    """Public iTunes Search API lookup for songs and albums (no private desktop app dependency)."""
+    clean = (q or "").strip()
+    lim = max(1, min(15, int(limit or 8)))
+    web_url = "https://music.apple.com/search?term=" + urllib.parse.quote(clean)
+    if not clean:
+        return {"songs": [], "albums": [], "search_web_url": web_url}
+    songs: list[dict] = []
+    albums: list[dict] = []
+    try:
+        r_s = requests.get(
+            "https://itunes.apple.com/search",
+            params={"term": clean, "media": "music", "entity": "song", "limit": lim},
+            timeout=6,
+        )
+        if r_s.ok:
+            for item in (r_s.json() or {}).get("results") or []:
+                songs.append(
+                    {
+                        "id": str(item.get("trackId") or ""),
+                        "title": item.get("trackName") or "",
+                        "artist": item.get("artistName") or "",
+                        "album": item.get("collectionName") or "",
+                        "album_id": str(item.get("collectionId") or ""),
+                        "duration_sec": int((item.get("trackTimeMillis") or 0) / 1000),
+                        "cover_url": item.get("artworkUrl100") or "",
+                        "web_url": item.get("trackViewUrl") or web_url,
+                        "album_web_url": item.get("collectionViewUrl") or web_url,
+                    }
+                )
+    except Exception:
+        pass
+    try:
+        r_a = requests.get(
+            "https://itunes.apple.com/search",
+            params={"term": clean, "media": "music", "entity": "album", "limit": lim},
+            timeout=6,
+        )
+        if r_a.ok:
+            for item in (r_a.json() or {}).get("results") or []:
+                rel = str(item.get("releaseDate") or "")[:4]
+                albums.append(
+                    {
+                        "id": str(item.get("collectionId") or ""),
+                        "album": item.get("collectionName") or "",
+                        "artist": item.get("artistName") or "",
+                        "year": rel,
+                        "size": int(item.get("trackCount") or 0),
+                        "cover_url": item.get("artworkUrl100") or "",
+                        "web_url": item.get("collectionViewUrl") or web_url,
+                    }
+                )
+    except Exception:
+        pass
+    return {"songs": songs, "albums": albums, "search_web_url": web_url}
 
 
 def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -> FastAPI:
     cfg = config or load_config()
     cfg.validate()
-    player = bridge or RoonBridge(cfg)
+
+    is_real_bridge = bridge is None or isinstance(bridge, RoonBridge)
+    music_root_str = str(cfg.music_root) if cfg.music_root else ""
+    music_zones = cfg.resolved_zones() if cfg.music_root else []
+
+    ephemeral_dir: Optional[str] = None
+    if is_real_bridge or cfg.music_root:
+        cfg.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        db_path = str(cfg.state_dir / "companion.db")
+        state_dir_str = str(cfg.state_dir)
+    else:
+        ephemeral_dir = tempfile.mkdtemp(prefix="roon-companion-ephemeral-")
+        db_path = os.path.join(ephemeral_dir, "companion.db")
+        state_dir_str = ephemeral_dir
+
+    db = CompanionDB(db_path, music_root=music_root_str, zones=music_zones)
+
+    clients: set[WebSocket] = set()
+    main_loop: Optional[asyncio.AbstractEventLoop] = None
+    img_cache: dict[str, tuple[bytes, str]] = {}
+    native_art_cache: dict[str, tuple[float, str, int]] = {}
+    fav_sync_lock = threading.Lock()
+    pwa_icon_cache: list[bytes] = []
+
+    async def _safe_send(ws: WebSocket, msg: str) -> None:
+        try:
+            await ws.send_text(msg)
+        except Exception:
+            clients.discard(ws)
+
+    def broadcast_state(st: dict) -> None:
+        if not main_loop or not clients:
+            return
+        payload = {**st, "hall_enabled": cfg.hall_enabled}
+        msg = json.dumps({"type": "state", "data": payload}, ensure_ascii=False)
+        for ws in list(clients):
+            asyncio.run_coroutine_threadsafe(_safe_send(ws, msg), main_loop)
+
+    player = bridge or RoonBridge(cfg, db=db, broadcast_cb=broadcast_state)
+    if isinstance(player, RoonBridge):
+        if player.db is None:
+            player.db = db
+        if player.broadcast_cb is None:
+            player.broadcast_cb = broadcast_state
+
+    radio_mgr = NativeRadioManager(db, player, music_root=music_root_str, state_dir=state_dir_str)
+    smart_radio = SmartRadioEngine(
+        db, player, radio_mgr, music_root=music_root_str, state_dir=state_dir_str
+    )
+    daily_curator = DailyAlbumCurator(db, player, smart_radio, state_dir=state_dir_str)
+    taste_analyzer = TasteAnalyzerEngine(db, player, smart_radio, state_dir=state_dir_str)
+    features = CompanionFeaturesEngine(
+        cfg,
+        db,
+        player,
+        smart_radio,
+        taste_analyzer,
+    )
+    if isinstance(player, RoonBridge):
+        player.radio_mgr = radio_mgr
+        player.smart_radio = smart_radio
+
+    def _albums_cache() -> list[dict]:
+        return list(getattr(player, "albums_cache", []) or [])
+
+    def _artists_cache() -> list[dict]:
+        return list(getattr(player, "artists_cache", []) or [])
+
+    def _genres_cache() -> list[dict]:
+        return list(getattr(player, "genres_cache", []) or [])
+
+    def _composers_cache() -> list[dict]:
+        return list(getattr(player, "composers_cache", []) or [])
+
+    def _build_album_lookup():
+        exact = {}
+        norm_map = {}
+        for a in _albums_cache():
+            t = a.get("title") or ""
+            if t:
+                exact[t.lower()] = a
+                nt = norm_key(t)
+                if nt and nt not in norm_map:
+                    norm_map[nt] = a
+        return exact, norm_map
+
+    def _resolve_native_station_meta(st: dict) -> tuple[str, int]:
+        if not music_root_str:
+            return "", 0
+        m3u_path = os.path.join(music_root_str, st["zone"], st["filename"])
+        try:
+            mtime = os.path.getmtime(m3u_path) if os.path.isfile(m3u_path) else 0.0
+        except OSError:
+            mtime = 0.0
+        cached = native_art_cache.get(st["id"])
+        albs = _albums_cache()
+        if cached and cached[0] == mtime and (cached[1] or not albs):
+            return cached[1], cached[2]
+
+        track_count = 0
+        cover_url = ""
+        if mtime > 0:
+            try:
+                with open(m3u_path, encoding="utf-8", errors="ignore") as fh:
+                    rel_lines = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
+                track_count = len(rel_lines)
+                if rel_lines and albs:
+                    alb_map = {}
+                    for a in albs:
+                        ik = a.get("image_key")
+                        if ik:
+                            nk = norm_key(a.get("title") or "")
+                            if nk and nk not in alb_map:
+                                alb_map[nk] = ik
+                    for rp in rel_lines[:18]:
+                        parts = [p for p in rp.replace("\\", "/").split("/") if p]
+                        dirs = parts[:-1]
+                        if dirs and re.match(r"^(?:cd|disc|disk|vol\.?)\s*\d+", dirs[-1], re.I):
+                            dirs = dirs[:-1]
+                        if not dirs:
+                            continue
+                        folder = dirs[-1]
+                        cands = [norm_key(folder)]
+                        if " - " in folder:
+                            cands.append(norm_key(folder.split(" - ", 1)[-1]))
+                        hit_ik = ""
+                        for ck in cands:
+                            if ck and ck in alb_map:
+                                hit_ik = alb_map[ck]
+                                break
+                        if not hit_ik:
+                            for ck in cands:
+                                if ck and len(ck) >= 5:
+                                    for ak, aik in alb_map.items():
+                                        if ck in ak or ak in ck:
+                                            hit_ik = aik
+                                            break
+                                if hit_ik:
+                                    break
+                        if hit_ik:
+                            cover_url = f"/api/cover/{hit_ik}?size=140"
+                            break
+            except Exception:
+                pass
+        if albs:
+            native_art_cache[st["id"]] = (mtime, cover_url, track_count)
+        return cover_url, track_count
+
+    def _sync_favorites_to_m3u() -> dict:
+        if not music_root_str or not os.path.isdir(music_root_str):
+            return {"written_ok": False, "synced": False, "matched_tracks": 0, "zones": []}
+        zones = music_zones or ["."]
+        with fav_sync_lock:
+            favs = db.list_favorites(limit=None)
+            by_zone: dict[str, list[str]] = {z: [] for z in zones}
+            real_roots = {z: os.path.realpath(os.path.join(music_root_str, z)) for z in zones}
+            con = db._conn()
+            try:
+                for f in favs:
+                    nt = norm_key(f.get("title") or "")
+                    na = norm_key(f.get("artist") or "")
+                    nal = norm_key(f.get("album") or "")
+                    if not nt:
+                        continue
+                    rows = con.execute(
+                        "SELECT path, title, artist, album FROM tracks_index WHERE norm_title = ? LIMIT 60",
+                        (nt,),
+                    ).fetchall()
+                    best_path, best_zone, best_score = "", "", -1
+                    for r in rows:
+                        p = r["path"] or ""
+                        if not p or not os.path.isfile(p):
+                            continue
+                        rn_a = norm_key(r["artist"] or "")
+                        rn_al = norm_key(r["album"] or "")
+                        if na and not (rn_a and (na == rn_a or na in rn_a or rn_a in na)):
+                            continue
+                        rp_real = os.path.realpath(p)
+                        z_hit = ""
+                        for z, rz in real_roots.items():
+                            if rp_real.startswith(rz + os.sep):
+                                z_hit = z
+                                break
+                        if not z_hit:
+                            continue
+                        sc = 10 if na else 1
+                        if nal and rn_al:
+                            sc += 24 if nal == rn_al else (14 if nal in rn_al or rn_al in nal else 0)
+                        if p.lower().endswith((".flac", ".dsf", ".wav", ".aiff", ".alac")):
+                            sc += 3
+                        if sc > best_score:
+                            best_score, best_path, best_zone = sc, rp_real, z_hit
+                    if best_path and best_zone:
+                        rel = os.path.relpath(best_path, real_roots[best_zone]).replace(os.sep, "/")
+                        if rel not in by_zone[best_zone]:
+                            by_zone[best_zone].append(rel)
+            finally:
+                con.close()
+
+            written_zones = []
+            total_matched = 0
+            written_ok = True
+            fname = "00 ❤️ Companion Favorites.m3u8"
+            for z, rels in by_zone.items():
+                zdir = os.path.join(music_root_str, z)
+                m3u_path = os.path.join(zdir, fname)
+                if not os.path.isdir(zdir):
+                    continue
+                if rels or os.path.isfile(m3u_path):
+                    tmp = f"{m3u_path}.tmp.{os.getpid()}.{threading.get_ident()}"
+                    try:
+                        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                            fh.write("#EXTM3U\n")
+                            for rp in rels:
+                                fh.write(rp + "\n")
+                        os.replace(tmp, m3u_path)
+                        if rels:
+                            written_zones.append(z)
+                            total_matched += len(rels)
+                    except Exception:
+                        written_ok = False
+                        try:
+                            if os.path.exists(tmp):
+                                os.unlink(tmp)
+                        except OSError:
+                            pass
+            return {
+                "written_ok": written_ok,
+                "synced": written_ok,
+                "matched_tracks": total_matched,
+                "zones": written_zones,
+            }
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if cfg.roon_host:
+        nonlocal main_loop
+        main_loop = asyncio.get_running_loop()
+        if cfg.roon_host and hasattr(player, "connect"):
             Thread(target=player.connect, daemon=True, name="roon-connection").start()
-        yield
-        player.close()
+        if isinstance(player, RoonBridge):
+            player.start_scheduler()
+        if cfg.music_root and cfg.music_root.is_dir():
+            db.rebuild_index_background(force=False)
+
+        async def _tick_broadcaster():
+            try:
+                while True:
+                    await asyncio.sleep(2.5)
+                    if clients and getattr(player, "connected", False):
+                        broadcast_state(player.state())
+            except asyncio.CancelledError:
+                return
+
+        tick_task = asyncio.create_task(_tick_broadcaster())
+        try:
+            yield
+        finally:
+            tick_task.cancel()
+            try:
+                await tick_task
+            except asyncio.CancelledError:
+                pass
+            player.close()
+            if ephemeral_dir:
+                shutil.rmtree(ephemeral_dir, ignore_errors=True)
 
     app = FastAPI(title="Roon Companion", lifespan=lifespan)
 
@@ -49,20 +572,25 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             hostname = request.url.hostname
             if hostname not in {"127.0.0.1", "::1", "localhost"}:
                 return Response(status_code=403, content="Invalid host")
-        protected = request.url.path.startswith("/api/") or request.url.path.startswith(
-            "/hall-app/api/"
-        )
+        path = request.url.path
+        protected = path.startswith("/api/") or path.startswith("/hall-app/api/")
         if protected and cfg.access_token:
             supplied = request.headers.get("authorization", "")
             expected = "Bearer " + cfg.access_token
-            if not secrets.compare_digest(supplied, expected):
+            ok_auth = secrets.compare_digest(supplied, expected)
+            if not ok_auth and path.startswith(_ASSET_TOKEN_PREFIXES):
+                qtok = request.query_params.get("token", "")
+                ok_auth = bool(qtok) and secrets.compare_digest(qtok, cfg.access_token)
+            if not ok_auth:
                 return Response(status_code=401, content="Access token required")
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store"
+        if "Cache-Control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
         return response
 
+    # --- Static Pages & PWA ---
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(STATIC / "index.html")
@@ -71,18 +599,145 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     def display():
         return FileResponse(STATIC / "display.html")
 
-    @app.get("/static/{asset}", include_in_schema=False)
-    def static(asset: str):
-        if asset not in {"app.css", "app.js", "display.js"}:
-            raise HTTPException(404)
-        return FileResponse(STATIC / asset)
+    @app.get("/static/icon-512.png", include_in_schema=False)
+    def pwa_icon():
+        if not pwa_icon_cache:
+            pwa_icon_cache.append(_render_pwa_icon_png())
+        return Response(
+            pwa_icon_cache[0],
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
+    @app.get("/manifest.json", include_in_schema=False)
+    def manifest():
+        return JSONResponse(
+            {
+                "name": "Roon Companion",
+                "short_name": "Roon伴侣",
+                "start_url": "/",
+                "display": "standalone",
+                "background_color": "#0b0c10",
+                "theme_color": "#0b0c10",
+                "icons": [
+                    {
+                        "src": "/static/icon-512.png",
+                        "sizes": "512x512",
+                        "type": "image/png",
+                        "purpose": "any maskable",
+                    }
+                ],
+            }
+        )
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket):
+        if cfg.access_token:
+            qtok = ws.query_params.get("token", "")
+            hdr = ws.headers.get("authorization", "")
+            ok_tok = (bool(qtok) and secrets.compare_digest(qtok, cfg.access_token)) or (
+                secrets.compare_digest(hdr, "Bearer " + cfg.access_token)
+            )
+            if not ok_tok:
+                await ws.close(code=1008)
+                return
+        await ws.accept()
+        clients.add(ws)
+        try:
+            init_state = {**player.state(), "hall_enabled": cfg.hall_enabled}
+            await ws.send_text(json.dumps({"type": "state", "data": init_state}, ensure_ascii=False))
+            while True:
+                _ = await ws.receive_text()
+        except (WebSocketDisconnect, Exception):
+            clients.discard(ws)
+
+    # --- Artwork Proxy ---
+    def _proxy_artwork(image_key: str, size: int = 480) -> Response:
+        size = max(64, min(1000, int(size)))
+        ck = f"{image_key}:{size}"
+        cached = img_cache.get(ck)
+        if cached:
+            return Response(
+                cached[0],
+                media_type=cached[1],
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        try:
+            url = player.image_url(image_key, width=size, height=size)
+        except TypeError:
+            url = player.image_url(image_key)
+        if url is None:
+            raise HTTPException(404, "Artwork unavailable")
+        try:
+            with urlopen(url, timeout=4) as remote:
+                media_type = remote.headers.get_content_type()
+                if media_type not in {"image/jpeg", "image/png", "image/webp"}:
+                    raise HTTPException(502, "Roon returned non-image content")
+                data = remote.read(4_000_001)
+                if len(data) > 4_000_000:
+                    raise HTTPException(502, "Artwork exceeds size limit")
+                if len(img_cache) > 400:
+                    img_cache.clear()
+                img_cache[ck] = (data, media_type)
+                return Response(
+                    data,
+                    media_type=media_type,
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(502, "Artwork request failed") from exc
+
+    @app.get("/api/art/{image_key}")
+    def art(image_key: str, size: int = 480):
+        return _proxy_artwork(image_key, size=size)
+
+    @app.get("/api/cover/{image_key}")
+    def cover(image_key: str, size: int = 600):
+        return _proxy_artwork(image_key, size=size)
+
+    @app.get("/api/qr")
+    def api_qr(target: str = "home"):
+        ip = _get_lan_ip(cfg.bind)
+        suffix = "/display" if target == "display" else ""
+        url = f"http://{ip}:{cfg.port}{suffix}"
+        qr = qrcode.QRCode(version=1, box_size=8, border=2)
+        qr.add_data(url)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="#11131a", back_color="#ffffff")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png")
+
+    # --- Core State, Info & Transport ---
     @app.get("/api/state")
-    def state():
+    def api_state():
         return {**player.state(), "hall_enabled": cfg.hall_enabled}
 
+    @app.get("/api/info")
+    def api_info():
+        ip = _get_lan_ip(cfg.bind)
+        return {
+            "lan_url": f"http://{ip}:{cfg.port}",
+            "display_url": f"http://{ip}:{cfg.port}/display",
+            "hall_enabled": cfg.hall_enabled,
+            "auth_required": bool(cfg.access_token),
+            "moods": list(MOOD_SCENES.values()),
+            "genres_count": len(_genres_cache()),
+            "artists_count": len(_artists_cache()),
+            "albums_count": len(_albums_cache()),
+            "composers_count": len(_composers_cache()),
+            "tracks_count": db.indexed_count,
+        }
+
+    @app.get("/api/lyrics")
+    async def api_lyrics(title: str = "", artist: str = "", album: str = ""):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, db.find_lyrics, title, artist, album)
+
     @app.post("/api/control")
-    def control(body: ControlBody):
+    def api_control(body: ControlBody):
         if body.action not in ACTIONS:
             raise HTTPException(400, "Unsupported playback action")
         if not player.control(body.zone_id, body.action):
@@ -90,35 +745,881 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         return {"ok": True}
 
     @app.post("/api/volume")
-    def volume(body: VolumeBody):
-        if body.percent > cfg.max_volume:
+    def api_volume(body: VolumeBody):
+        if body.percent is not None:
+            if body.percent > cfg.max_volume:
+                raise HTTPException(400, "Configured volume limit exceeded")
+            if not player.volume(body.output_id, body.percent):
+                raise HTTPException(404, "Output unavailable or has fixed volume")
+            return {"ok": True}
+        val = float(body.value if body.value is not None else 0)
+        if hasattr(player, "set_volume"):
+            out_v = player.set_volume(body.output_id, val, body.method)
+            return {"ok": out_v is not None, "volume": out_v}
+        if int(val) > cfg.max_volume:
             raise HTTPException(400, "Configured volume limit exceeded")
-        if not player.volume(body.output_id, body.percent):
-            raise HTTPException(404, "Output unavailable or has fixed volume")
+        ok = player.volume(body.output_id, int(val))
+        return {"ok": ok, "volume": int(val) if ok else None}
+
+    @app.post("/api/pause_all")
+    def api_pause_all():
+        return {"ok": bool(player.pause_all()) if hasattr(player, "pause_all") else False}
+
+    @app.post("/api/queue/play")
+    async def api_queue_play(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_queue_item"):
+            return {"ok": False}
+        return {"ok": player.play_queue_item(b.get("zone_id"), int(b["queue_item_id"]))}
+
+    @app.post("/api/seek")
+    async def api_seek(req: Request):
+        b = await req.json()
+        if not hasattr(player, "seek"):
+            return {"ok": False}
+        return {"ok": player.seek(b.get("zone_id"), int(b.get("seconds", 0)))}
+
+    @app.post("/api/mute")
+    async def api_mute(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_mute"):
+            return {"ok": False}
+        return {"ok": player.set_mute(b.get("output_id"), b.get("mute"))}
+
+    @app.post("/api/shuffle")
+    async def api_shuffle(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_shuffle"):
+            return {"ok": False}
+        return {"ok": player.set_shuffle(b.get("zone_id"), bool(b.get("enabled")))}
+
+    @app.post("/api/repeat")
+    async def api_repeat(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_repeat"):
+            return {"ok": False}
+        return {"ok": player.set_repeat(b.get("zone_id"), b.get("mode", "disabled"))}
+
+    @app.post("/api/transfer")
+    async def api_transfer(req: Request):
+        b = await req.json()
+        if not hasattr(player, "transfer_zone"):
+            return {"ok": False}
+        return {"ok": player.transfer_zone(b.get("from_zone"), b.get("to_zone"))}
+
+    @app.post("/api/volume_guard")
+    async def api_vol_guard(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_max_vol_guard"):
+            return {"ok": False}
+        res = player.set_max_vol_guard(b["output_name"], int(b["limit"]))
+        return {"ok": True, "max_vol_guard": res}
+
+    @app.post("/api/auto_radio")
+    async def api_auto_radio(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_auto_radio"):
+            return {"ok": False}
+        val = player.set_auto_radio(bool(b.get("enabled", True)))
+        return {"ok": True, "auto_radio_enabled": val}
+
+    # --- Radio, Moods, DJ & Playlists ---
+    @app.get("/api/moods")
+    def api_moods():
+        return {"moods": list(MOOD_SCENES.values())}
+
+    @app.post("/api/mood/play")
+    async def api_mood_play(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_mood"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.play_mood(b.get("zone_id"), b["scene_id"], b.get("mode", "album"))
+        return {"ok": ok, "message": msg}
+
+    @app.post("/api/radio/stop")
+    async def api_radio_stop(req: Request):
+        b = await req.json()
+        if not hasattr(player, "stop_album_radio"):
+            return {"ok": False}
+        return {"ok": player.stop_album_radio(b.get("zone_id"))}
+
+    @app.post("/api/radio/random")
+    async def api_radio_random(req: Request):
+        b = await req.json()
+        if not hasattr(player, "start_album_radio"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.start_album_radio(b.get("zone_id"), ["ALL"], label="全库漫游 · 整专随机")
+        return {"ok": ok, "message": msg}
+
+    @app.post("/api/genre/play")
+    async def api_genre_play(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_genre"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.play_genre(b.get("zone_id"), b["genre"], b.get("mode", "album"))
+        return {"ok": ok, "message": msg}
+
+    @app.post("/api/dj")
+    async def api_dj(req: Request):
+        b = await req.json()
+        if not hasattr(player, "natural_dj"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.natural_dj(b.get("zone_id"), b.get("query", ""))
+        return {"ok": ok, "message": msg}
+
+    @app.get("/api/native_radio/status")
+    def api_native_radio_status():
+        last_ts = int(db.get_setting("last_m3u_refresh_ts", 0) or 0)
+        rdays = max(1, int(getattr(player, "playlist_rotation_days", 7)))
+        stations_out = []
+        for s in NATIVE_STATIONS:
+            cov, tcnt = _resolve_native_station_meta(s)
+            grad, ico = _NATIVE_STATION_STYLE.get(
+                s["id"], ("linear-gradient(135deg,#2a2a35,#4a4a5e)", "♪")
+            )
+            stations_out.append(
+                {
+                    "id": s["id"],
+                    "name": os.path.splitext(s["filename"])[0],
+                    "zone": s["zone"],
+                    "desc": s.get("desc", ""),
+                    "cover_url": cov,
+                    "track_count": tcnt,
+                    "gradient": grad,
+                    "icon": ico,
+                }
+            )
+        return {
+            "auto_radio_enabled": getattr(player, "auto_radio_enabled", True),
+            "rotation_days": rdays,
+            "playlist_random_start": getattr(player, "playlist_random_start", True),
+            "last_refresh_ts": last_ts,
+            "next_refresh_ts": (last_ts + rdays * 86400) if last_ts else None,
+            "last_refresh": db.get_setting("last_m3u_refresh", None),
+            "stations": stations_out,
+        }
+
+    @app.post("/api/native_radio/refresh")
+    async def api_native_radio_refresh():
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, radio_mgr.full_sync_and_refresh)
+        await loop.run_in_executor(None, smart_radio.build_profiles, False)
+        return res
+
+    @app.get("/api/playlists")
+    async def api_playlists():
+        if not hasattr(player, "get_playlists"):
+            return {"playlists": []}
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(None, player.get_playlists)
+        return {"playlists": items}
+
+    @app.post("/api/playlists/play")
+    async def api_playlists_play(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_playlist"):
+            return {"ok": False, "message": "Roon 未连接"}
+        loop = asyncio.get_running_loop()
+        ok, msg = await loop.run_in_executor(
+            None, player.play_playlist, b.get("zone_id"), b.get("title", ""), b.get("action", "Play Now")
+        )
+        return {"ok": ok, "message": msg}
+
+    @app.get("/api/live_radio/current")
+    async def api_live_radio_current():
+        loop = asyncio.get_running_loop()
+        live = (
+            await loop.run_in_executor(None, player.get_live_radio_stations)
+            if hasattr(player, "get_live_radio_stations")
+            else []
+        )
+        cfg_file = cfg.live_radio_config or (STATIC / "live_radio_stations.json")
+        configured = []
+        if cfg_file.is_file():
+            try:
+                configured = json.loads(cfg_file.read_text(encoding="utf-8"))
+            except Exception:
+                configured = []
+        live_by_name = {x["title"].strip().lower(): x for x in live if x.get("title")}
+        merged = []
+        for c in configured:
+            nm = (c.get("name") or "").strip()
+            lv = live_by_name.get(nm.lower())
+            ikey = lv["image_key"] if (lv and lv.get("image_key")) else ""
+            merged.append(
+                {
+                    "id": c.get("id") or "",
+                    "title": nm,
+                    "display_title": c.get("display_title") or nm,
+                    "brand": c.get("brand") or nm,
+                    "tagline": c.get("tagline") or "",
+                    "badge": c.get("badge") or "LIVE RADIO",
+                    "colors": c.get("colors") or ["#14151c", "#26384d", "#e6bf67"],
+                    "url": c.get("url") or "",
+                    "image_key": ikey,
+                    "cover_url": f"/api/cover/{ikey}?size=240" if ikey else "",
+                    "in_roon": bool(lv),
+                }
+            )
+        return {"live": live, "configured": configured, "stations": merged}
+
+    @app.post("/api/live_radio/play")
+    async def api_live_radio_play(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_live_radio"):
+            return {"ok": False, "message": "Roon 未连接"}
+        loop = asyncio.get_running_loop()
+        ok, msg = await loop.run_in_executor(
+            None, player.play_live_radio, b.get("zone_id"), b.get("title", "")
+        )
+        return {"ok": ok, "message": msg}
+
+    # --- Daily Album & Taste Analyzer ---
+    @app.get("/api/daily_album")
+    async def api_daily_album(date: str = "", key: str = ""):
+        loop = asyncio.get_running_loop()
+        if key:
+            item = await loop.run_in_executor(None, daily_curator.get_by_key, key)
+            if item:
+                return item
+        return await loop.run_in_executor(None, daily_curator.get_today_pick, date or None)
+
+    @app.post("/api/daily_album/reroll")
+    async def api_daily_album_reroll(req: Request):
+        b = await req.json()
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None,
+            daily_curator.reroll_pick,
+            b.get("exclude_key", ""),
+            bool(b.get("pin_today", False)),
+        )
+
+    @app.get("/api/daily_album/history")
+    async def api_daily_album_history(limit: int = 10):
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(None, daily_curator.get_history_list, limit)
+        return {"items": items}
+
+    @app.get("/api/daily_album/cover/{key}")
+    async def api_daily_album_cover(key: str):
+        loop = asyncio.get_running_loop()
+        raw = await loop.run_in_executor(None, daily_curator.get_local_cover_bytes, key)
+        if not raw:
+            return Response(status_code=404)
+        return Response(
+            content=raw,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/api/taste/report")
+    async def api_taste_report():
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, taste_analyzer.analyze, False)
+
+    @app.post("/api/taste/refresh")
+    async def api_taste_refresh():
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, taste_analyzer.analyze, True)
+
+    @app.post("/api/taste/config")
+    async def api_taste_config(req: Request):
+        b = await req.json()
+        h = taste_analyzer.set_interval_hours(int(b.get("interval_hours", 72)))
+        return {"ok": True, "interval_hours": h}
+
+    @app.post("/api/taste/dismiss")
+    async def api_taste_dismiss(req: Request):
+        b = await req.json()
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, taste_analyzer.dismiss_recommendation, b.get("key", "")
+        )
+
+    # --- Library Omni-Search, Genres & Playback ---
+    @app.get("/api/library/genres")
+    def api_lib_genres():
+        return {"items": _genres_cache()}
+
+    @app.get("/api/library/recent_albums")
+    def api_lib_recent_albums(limit: int = 10):
+        lim = max(1, min(20, int(limit or 10)))
+        exact_alb, norm_alb = _build_album_lookup()
+        first_seen = {}
+        fs_path = os.path.join(state_dir_str, "album_first_seen.json") if state_dir_str else ""
+        if fs_path and os.path.isfile(fs_path):
+            try:
+                first_seen = json.loads(Path(fs_path).read_text(encoding="utf-8"))
+            except Exception:
+                first_seen = {}
+
+        candidates = []
+        seen_keys = set()
+        if smart_radio.profiles:
+            for prof in smart_radio.profiles.values():
+                dpath = (prof.get("dir") or "").strip()
+                rt = (prof.get("roon_title") or "").strip()
+                if not dpath or not rt:
+                    continue
+                matched = exact_alb.get(rt.lower()) or norm_alb.get(norm_key(rt))
+                if not matched:
+                    continue
+                sub_val = matched.get("subtitle") or prof.get("artist") or ""
+                dk = (norm_key(matched["title"]), norm_key(sub_val))
+                if dk in seen_keys:
+                    continue
+                ts = float(first_seen.get(dpath) or first_seen.get(dpath.rstrip("/")) or 0)
+                if ts <= 0:
+                    continue
+                seen_keys.add(dk)
+                candidates.append(
+                    (
+                        ts,
+                        {
+                            "title": matched["title"],
+                            "subtitle": sub_val,
+                            "image_key": matched.get("image_key") or "",
+                            "year": prof.get("year"),
+                            "added_date": time.strftime("%Y-%m-%d", time.localtime(ts)),
+                            "in_roon": True,
+                        },
+                    )
+                )
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return {"albums": [x[1] for x in candidates[:lim]]}
+
+    @app.get("/api/library/genre_albums")
+    async def api_lib_genre_albums(genre: str):
+        if not hasattr(player, "get_genre_albums"):
+            return {"genre": genre, "albums": []}
+        loop = asyncio.get_running_loop()
+        albs = await loop.run_in_executor(None, player.get_genre_albums, genre)
+        if not albs:
+            return {"genre": genre, "albums": []}
+        prof_by_norm = {}
+        if smart_radio.profiles:
+            for prof in smart_radio.profiles.values():
+                rt = prof.get("roon_title") or ""
+                if rt:
+                    prof_by_norm[norm_key(rt)] = prof
+        filtered = [
+            a
+            for a in albs
+            if not prof_by_norm.get(norm_key(a.get("title") or ""))
+            or _genre_matches_profile(genre, prof_by_norm[norm_key(a.get("title") or "")])
+        ]
+        return {"genre": genre, "albums": filtered}
+
+    @app.get("/api/library/composer_albums")
+    async def api_lib_composer_albums(composer: str, zone_id: str = ""):
+        loop = asyncio.get_running_loop()
+        roon_hits = (
+            await loop.run_in_executor(None, player.get_composer_albums, zone_id or None, composer)
+            if hasattr(player, "get_composer_albums")
+            else []
+        )
+        seen = {norm_key(a.get("title") or "") for a in roon_hits if a.get("title")}
+        merged = list(roon_hits)
+        terms = _expand_search_terms(composer)
+        _, alb_norm = _build_album_lookup()
+        if smart_radio.profiles:
+            for prof in smart_radio.profiles.values():
+                comp = prof.get("composer") or ""
+                if comp and _score_text_match(comp, terms) > 0:
+                    rt = prof.get("roon_title") or ""
+                    nrt = norm_key(rt)
+                    if nrt and nrt not in seen:
+                        seen.add(nrt)
+                        merged.append(
+                            alb_norm.get(nrt)
+                            or {"title": rt, "subtitle": prof.get("artist") or composer, "image_key": ""}
+                        )
+        for a in _albums_cache():
+            t = a.get("title") or ""
+            nt = norm_key(t)
+            if nt and nt not in seen and (
+                _score_text_match(t, terms) > 0 or _score_text_match(a.get("subtitle") or "", terms) > 0
+            ):
+                seen.add(nt)
+                merged.append(a)
+        return {"composer": composer, "albums": merged}
+
+    @app.get("/api/library/omni_search")
+    def api_lib_omni_search(q: str = "", limit: int = 40):
+        clean = (q or "").strip()
+        if not clean:
+            return {"query": "", "artists": [], "composers": [], "albums": [], "tracks": []}
+        terms = _expand_search_terms(clean)
+        exact_alb, norm_alb = _build_album_lookup()
+        albs_cache = _albums_cache()
+        dir_to_alb = {}
+        if smart_radio.profiles:
+            for prof in smart_radio.profiles.values():
+                dname = os.path.basename((prof.get("dir") or "").rstrip("/"))
+                rt = prof.get("roon_title") or ""
+                if dname and rt:
+                    alb_match = exact_alb.get(rt.lower()) or norm_alb.get(norm_key(rt))
+                    if alb_match:
+                        dir_to_alb[dname.lower()] = alb_match
+                        dir_to_alb[norm_key(dname)] = alb_match
+
+        cls_res = classical_index.search(
+            clean, albs_cache, exact_alb, norm_alb, dir_to_alb, db=db, limit=limit
+        )
+        comp_terms = list(terms)
+        for ct in cls_res.get("composer_terms") or []:
+            if ct not in comp_terms:
+                comp_terms.append(ct)
+
+        artist_alb_cnt: dict[str, int] = {}
+        for a in albs_cache:
+            sub = (a.get("subtitle") or "").strip().lower()
+            if sub:
+                artist_alb_cnt[sub] = artist_alb_cnt.get(sub, 0) + 1
+
+        art_hits = []
+        for a in _artists_cache():
+            sc = _score_text_match(a.get("title") or "", terms)
+            if sc > 0:
+                t = a.get("title") or ""
+                art_hits.append(
+                    (
+                        sc,
+                        len(t),
+                        {
+                            "title": t,
+                            "subtitle": a.get("subtitle") or "",
+                            "image_key": a.get("image_key") or "",
+                            "album_count": artist_alb_cnt.get(t.lower(), 0),
+                        },
+                    )
+                )
+        art_hits.sort(key=lambda x: (-x[0], -x[2]["album_count"], x[1]))
+        artists_out = [x[2] for x in art_hits[:24]]
+
+        comp_map = {}
+        for c in _composers_cache():
+            t = (c.get("title") or "").strip()
+            nt = norm_key(t)
+            sc = _score_text_match(t, comp_terms) if nt else 0
+            if sc > 0:
+                comp_map[nt] = {
+                    "score": sc + 5,
+                    "title": t,
+                    "image_key": c.get("image_key") or "",
+                    "album_count": 0,
+                }
+        comp_sorted = sorted(
+            comp_map.values(), key=lambda x: (-x["score"], -x["album_count"], len(x["title"]))
+        )
+        composers_out = [
+            {"title": x["title"], "image_key": x["image_key"], "album_count": x["album_count"]}
+            for x in comp_sorted[:20]
+        ]
+
+        seen_alb_norm = set()
+        albums_out = []
+        for ca in cls_res.get("albums") or []:
+            nk = norm_key(ca.get("title") or "")
+            if nk and nk not in seen_alb_norm:
+                seen_alb_norm.add(nk)
+                albums_out.append(ca)
+        cls_specific = bool(
+            cls_res.get("intent") and cls_res["intent"].get("specific") and cls_res.get("matched")
+        )
+        if not cls_specific:
+            alb_hits = []
+            for a in albs_cache:
+                t = a.get("title") or ""
+                nt = norm_key(t)
+                if nt in seen_alb_norm:
+                    continue
+                sub = a.get("subtitle") or ""
+                sc = max(
+                    _score_text_match(t, terms) + 20 if _score_text_match(t, terms) else 0,
+                    _score_text_match(sub, terms),
+                )
+                if sc > 0:
+                    alb_hits.append(
+                        (sc, len(t), {"title": t, "subtitle": sub, "image_key": a.get("image_key") or ""})
+                    )
+            alb_hits.sort(key=lambda x: (-x[0], x[1]))
+            albums_out.extend(x[2] for x in alb_hits)
+        albums_out = albums_out[:limit]
+
+        tracks_out = []
+        seen_tr = set()
+        for ctr in cls_res.get("tracks") or []:
+            tk = (norm_key(ctr.get("album") or ""), norm_key(ctr.get("title") or ""))
+            if tk not in seen_tr:
+                seen_tr.add(tk)
+                tracks_out.append(ctr)
+        if not cls_specific or len(tracks_out) < 8:
+            for tr in db.search_indexed_tracks_ranked(terms, limit=min(50, limit + 10)):
+                nas_alb = tr.get("album") or ""
+                alb_obj = (
+                    dir_to_alb.get(nas_alb.lower())
+                    or dir_to_alb.get(norm_key(nas_alb))
+                    or exact_alb.get(nas_alb.lower())
+                    or norm_alb.get(norm_key(nas_alb))
+                )
+                r_alb = alb_obj["title"] if alb_obj else nas_alb
+                r_tit = tr.get("title") or ""
+                tk = (norm_key(r_alb), norm_key(r_tit))
+                if tk in seen_tr:
+                    continue
+                seen_tr.add(tk)
+                tracks_out.append(
+                    {
+                        "title": r_tit,
+                        "artist": tr.get("artist") or (alb_obj.get("subtitle") if alb_obj else ""),
+                        "album": r_alb,
+                        "image_key": alb_obj.get("image_key", "") if alb_obj else "",
+                    }
+                )
+        return {
+            "query": clean,
+            "artists": artists_out,
+            "composers": composers_out,
+            "albums": albums_out,
+            "tracks": tracks_out[:limit],
+        }
+
+    @app.get("/api/library/album_tracks")
+    def api_album_tracks(album: str, zone_id: str = ""):
+        tracks = (
+            player.get_album_tracks(zone_id or None, album)
+            if hasattr(player, "get_album_tracks")
+            else []
+        )
+        return {"album": album, "tracks": tracks}
+
+    @app.get("/api/library/artist_albums")
+    def api_artist_albums(artist: str, zone_id: str = ""):
+        albs = (
+            player.get_artist_albums(zone_id or None, artist)
+            if hasattr(player, "get_artist_albums")
+            else []
+        )
+        return {"artist": artist, "albums": albs}
+
+    @app.post("/api/library/play_album")
+    async def api_play_album(req: Request):
+        b = await req.json()
+        if hasattr(player, "play_album_by_title"):
+            ok, msg = player.play_album_by_title(
+                b.get("zone_id"), b["album"], b.get("action", "Play Now")
+            )
+            return {"ok": ok, "message": msg}
+        ok = bool(player.play_album(b["album"], b.get("zone_id") or ""))
+        return {"ok": ok, "message": "OK" if ok else "播放失败"}
+
+    @app.post("/api/library/play_track")
+    async def api_play_track(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_track_in_album"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.play_track_in_album(
+            b.get("zone_id"),
+            b.get("album", ""),
+            b.get("track") or b.get("title", ""),
+            b.get("action", "Play Now"),
+        )
+        return {"ok": ok, "message": msg}
+
+    @app.post("/api/library/play_work")
+    async def api_play_work(req: Request):
+        b = await req.json()
+        if not hasattr(player, "play_work_tracks"):
+            return {"ok": False, "message": "Roon 未连接"}
+        loop = asyncio.get_running_loop()
+        ok, msg = await loop.run_in_executor(
+            None,
+            player.play_work_tracks,
+            b.get("zone_id"),
+            b["album"],
+            list(b.get("tracks") or []),
+            b.get("action", "Play Now"),
+        )
+        return {"ok": ok, "message": msg}
+
+    @app.post("/api/library/refresh")
+    async def api_lib_refresh():
+        loop = asyncio.get_running_loop()
+        if hasattr(player, "refresh_library_cache"):
+            await loop.run_in_executor(None, player.refresh_library_cache)
+        await loop.run_in_executor(None, classical_index.reload)
+        if cfg.music_root and cfg.music_root.is_dir():
+            db.rebuild_index_background(force=True)
         return {"ok": True}
 
-    @app.get("/api/art/{image_key}")
-    def art(image_key: str):
-        url = player.image_url(image_key)
-        if url is None:
-            raise HTTPException(404, "Artwork unavailable")
-        try:
-            with urlopen(url, timeout=3) as remote:
-                media_type = remote.headers.get_content_type()
-                if media_type not in {"image/jpeg", "image/png", "image/webp"}:
-                    raise HTTPException(502, "Roon returned non-image content")
-                data = remote.read(4_000_001)
-                if len(data) > 4_000_000:
-                    raise HTTPException(502, "Artwork exceeds size limit")
-                return Response(data, media_type=media_type)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(502, "Artwork request failed") from exc
+    # --- Public Catalog Search (replaces private desktop app links) ---
+    @app.get("/api/catalog/search")
+    async def api_catalog_search(q: str = "", limit: int = 8):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, _search_public_catalog, q, limit)
 
-    if cfg.hall_enabled:
+    # --- Sleep Timer, Alarms, Stats, Favorites ---
+    @app.post("/api/sleep")
+    async def api_sleep(req: Request):
+        b = await req.json()
+        if not hasattr(player, "set_sleep_timer"):
+            return {"ok": False}
+        ok = player.set_sleep_timer(
+            b.get("zone_id"), b.get("mode", "countdown"), int(b.get("minutes", 30))
+        )
+        return {"ok": ok}
+
+    @app.get("/api/alarms")
+    def api_list_alarms():
+        return {"alarms": db.list_alarms()}
+
+    @app.post("/api/alarms")
+    async def api_save_alarm(req: Request):
+        b = await req.json()
+        aid = db.upsert_alarm(b)
+        return {"ok": True, "id": aid, "alarms": db.list_alarms()}
+
+    @app.delete("/api/alarms/{alarm_id}")
+    def api_del_alarm(alarm_id: int):
+        db.delete_alarm(alarm_id)
+        return {"ok": True, "alarms": db.list_alarms()}
+
+    @app.get("/api/stats")
+    def api_stats():
+        return db.get_stats()
+
+    @app.get("/api/favorites")
+    def api_list_favorites(limit: int = 200):
+        return {"items": db.list_favorites(limit=limit)}
+
+    @app.get("/api/favorite/check")
+    def api_check_favorite(title: str = "", artist: str = "", album: str = ""):
+        return {"favorited": db.is_favorite(title, artist, album)}
+
+    @app.post("/api/favorite/toggle")
+    async def api_toggle_favorite(req: Request):
+        b = await req.json()
+        fav = db.toggle_favorite(
+            b.get("title", ""),
+            b.get("artist", ""),
+            b.get("album", ""),
+            b.get("image_key", ""),
+        )
+        loop = asyncio.get_running_loop()
+        sync_info = await loop.run_in_executor(None, _sync_favorites_to_m3u)
+        return {
+            "ok": True,
+            "favorited": fav,
+            "written_ok": sync_info.get("written_ok", False),
+            "roon_playlist_tracks": sync_info.get("matched_tracks", 0),
+        }
+
+    # --- Companion Features: Specs, Booklets, 3-Step Trail, Instrumental Cue, Weekly Clues, Filters, Radio Preview ---
+    @app.get("/api/track/specs")
+    async def api_track_specs(title: str = "", artist: str = "", album: str = "", zone_name: str = ""):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, features.get_track_specs, title, artist, album, zone_name
+        )
+
+    @app.get("/api/booklet/{token}")
+    def api_booklet_file(token: str):
+        res = features.resolve_booklet_file(token)
+        if not res:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        real_fp, mime, fname = res
+        return FileResponse(
+            real_fp,
+            media_type=mime,
+            headers={"Content-Disposition": f'inline; filename="{fname}"'},
+        )
+
+    @app.get("/api/discovery/trail")
+    async def api_discovery_trail(
+        title: str = "", artist: str = "", album: str = "", use_ai: bool = True
+    ):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, features.build_discovery_trail, title, artist, album, use_ai
+        )
+
+    @app.get("/api/display/instrumental_cue")
+    async def api_display_inst_cue(title: str = "", artist: str = "", album: str = ""):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, features.get_instrumental_cue, title, artist, album
+        )
+
+    @app.get("/api/weekly_clues")
+    async def api_weekly_clues(force: bool = False):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, features.get_weekly_three_clues, force)
+
+    @app.get("/api/filter_bookmarks")
+    def api_list_filter_bookmarks():
+        return {"items": db.list_filter_bookmarks()}
+
+    @app.post("/api/filter_bookmarks")
+    async def api_add_filter_bookmark(req: Request):
+        b = await req.json()
+        item = db.add_filter_bookmark(b.get("name", ""), b.get("criteria") or {})
+        if not item:
+            return JSONResponse({"ok": False, "error": "请填写筛选书签名称"}, status_code=400)
+        return {"ok": True, "item": item, "items": db.list_filter_bookmarks()}
+
+    @app.delete("/api/filter_bookmarks/{fb_id}")
+    def api_del_filter_bookmark(fb_id: int):
+        db.delete_filter_bookmark(fb_id)
+        return {"ok": True, "items": db.list_filter_bookmarks()}
+
+    @app.post("/api/filter_bookmarks/run")
+    async def api_run_filter_bookmark(req: Request):
+        b = await req.json()
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, features.run_filter_bookmark, b.get("criteria") or b
+        )
+
+    @app.post("/api/radio/preview")
+    async def api_radio_preview(req: Request):
+        try:
+            b = await req.json()
+        except Exception:
+            b = {}
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None,
+            features.preview_local_radio,
+            str(b.get("mood_id") or ""),
+            str(b.get("genre") or ""),
+            str(b.get("mode") or "album"),
+            list(b.get("locked_keys") or []),
+            list(b.get("exclude_keys") or []),
+        )
+
+    @app.post("/api/radio/play_preview")
+    async def api_radio_play_preview(req: Request):
+        b = await req.json()
+        zid = b.get("zone_id")
+        albums = [str(x) for x in (b.get("albums") or []) if x][:5]
+        action = str(b.get("action") or "Queue")
+        if action not in ("Play Now", "Queue", "Add Next"):
+            action = "Queue"
+        if not albums:
+            return JSONResponse({"ok": False, "error": "预览列表为空"}, status_code=400)
+        loop = asyncio.get_running_loop()
+
+        def _run():
+            played = []
+            for idx, alb in enumerate(albums):
+                act = action if idx == 0 else "Queue"
+                if hasattr(player, "play_album_by_title"):
+                    ok, _ = player.play_album_by_title(zid, alb, act)
+                else:
+                    ok = bool(player.play_album(alb, zid or ""))
+                if ok:
+                    played.append(alb)
+            return {
+                "ok": bool(played),
+                "queued_count": len(played),
+                "albums": played,
+                "message": f"已将 {len(played)} 张预览唱片加入 Roon",
+            }
+
+        return await loop.run_in_executor(None, _run)
+
+    # --- One-URL iOS Shortcuts / Siri Endpoints ---
+    @app.api_route("/api/quick/status", methods=["GET", "POST"])
+    def quick_status(zone: str = ""):
+        st = player.state()
+        zones = st.get("zones") or []
+        zid = player.resolve_zone_id(zone or None) if hasattr(player, "resolve_zone_id") else None
+        z = next((x for x in zones if x.get("zone_id") == zid or x.get("id") == zid), zones[0] if zones else None)
+        if not z:
+            return {"connected": st.get("connected", False), "zone": None}
+        np = z.get("now_playing") or {}
+        out0 = (z.get("outputs") or [{}])[0]
+        return {
+            "zone": z.get("name"),
+            "state": z.get("state"),
+            "title": np.get("title", z.get("title", "")),
+            "artist": np.get("artist", z.get("artist", "")),
+            "album": np.get("album", z.get("album", "")),
+            "volume": out0.get("volume"),
+            "muted": out0.get("is_muted"),
+            "sleep_remaining_sec": (z.get("sleep_timer") or {}).get("remaining_sec"),
+        }
+
+    @app.api_route("/api/quick/dj", methods=["GET", "POST"])
+    def quick_dj(q: str = "", zone: str = ""):
+        if not hasattr(player, "natural_dj"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.natural_dj(zone or None, q)
+        return {"ok": ok, "message": msg}
+
+    @app.api_route("/api/quick/random", methods=["GET", "POST"])
+    def quick_random(zone: str = ""):
+        if not hasattr(player, "start_album_radio"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.start_album_radio(zone or None, ["ALL"], label="全库漫游 · 整专随机")
+        return {"ok": ok, "message": msg}
+
+    @app.api_route("/api/quick/vol/{val}", methods=["GET", "POST"])
+    def quick_vol(val: str, zone: str = ""):
+        if not hasattr(player, "resolve_zone_id"):
+            return {"ok": False}
+        zid = player.resolve_zone_id(zone or None)
+        if val == "up":
+            v = player.set_volume(zid, 3, method="relative")
+            return {"ok": v is not None, "volume": v}
+        if val == "down":
+            v = player.set_volume(zid, -3, method="relative")
+            return {"ok": v is not None, "volume": v}
+        if val == "mute":
+            return {"ok": player.set_mute(zid, None)}
+        try:
+            v = player.set_volume(zid, float(val), method="absolute")
+            return {"ok": v is not None, "volume": v}
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Invalid volume"}, status_code=400)
+
+    @app.api_route("/api/quick/mood/{scene_id}", methods=["GET", "POST"])
+    def quick_mood(scene_id: str, zone: str = "", mode: str = "album"):
+        if not hasattr(player, "play_mood"):
+            return {"ok": False, "message": "Roon 未连接"}
+        ok, msg = player.play_mood(zone or None, scene_id, mode=mode)
+        return {"ok": ok, "message": msg}
+
+    @app.api_route("/api/quick/sleep/{minutes}", methods=["GET", "POST"])
+    def quick_sleep(minutes: str, zone: str = ""):
+        if not hasattr(player, "set_sleep_timer"):
+            return {"ok": False}
+        if minutes == "track":
+            ok = player.set_sleep_timer(zone or None, "end_of_track")
+            return {"ok": ok, "message": "播完当前曲目后自动暂停"}
+        m = int(minutes)
+        ok = player.set_sleep_timer(zone or None, "cancel" if m <= 0 else "countdown", m)
+        return {"ok": ok, "message": "已取消睡眠定时" if m <= 0 else f"已设 {m} 分钟后渐弱关机"}
+
+    @app.api_route("/api/quick/{cmd}", methods=["GET", "POST"])
+    def quick_cmd(cmd: str, zone: str = ""):
+        if cmd in ("playpause", "play", "pause", "next", "previous", "prev", "stop"):
+            act = "previous" if cmd == "prev" else cmd
+            return {"ok": player.control(zone or "", act), "action": act}
+        if cmd == "pause_all":
+            return {"ok": player.pause_all() if hasattr(player, "pause_all") else False, "action": "pause_all"}
+        if cmd == "transfer":
+            ok = player.transfer_zone(zone or None, None) if hasattr(player, "transfer_zone") else False
+            return {"ok": ok, "action": "transfer"}
+        return JSONResponse({"ok": False, "error": f"Unknown quick cmd: {cmd}"}, status_code=400)
+
+    if cfg.hall_enabled and cfg.hall_catalogue is not None:
         from .hall import create_hall_router
 
-        app.include_router(create_hall_router(cfg.hall_catalogue, player.play_album))
+        app.include_router(
+            create_hall_router(cfg.hall_catalogue, player.play_album, config=cfg)
+        )
 
     return app

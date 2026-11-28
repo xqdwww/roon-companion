@@ -1,7 +1,14 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (unreleased)
 
-- Clean-room local web remote and far-field display.
-- Explicit configuration, owner-only token storage, optional catalogue-backed concert hall.
-- Privacy gate and CI.
+- Switched license to **GPL-2.0-or-later** to align cleanly with `mutagen` and the sibling `music-library-organizer` repository.
+- Upgraded `RoonBridge` with live seek interpolation, queue callbacks, Browse API album/track/composer/genre/playlist/live-radio playback, sleep timer fade-out, music alarms, natural-language DJ, and real-time max-volume guard while preserving `0600` owner-only token enforcement.
+- Added full offline backend engines: embedded & bilingual LRC/LRCLIB lyrics (`lyrics_db.py`), bilingual classical shorthand search (`classical_search.py`), 6-dimension smart album radio (`smart_radio.py`), 11 tailored `.m3u8` local radio playlists (`radio_playlists.py`), Daily Album editorial pick (`daily_album.py`), listening taste trends (`taste_analyzer.py`), and recording specs / realpath-jailed booklets / 3-step library trail / instrumental cues / weekly 3 clues / pre-listen radio preview (`companion_features.py`).
+- Upgraded full ES2018 frontends (`index.html` and `display.html`) with Warm Paper Light & Deep Slate Dark themes, desktop/iPad/mobile layouts, transparent optional Bearer token support, and iOS 12.5.8 Safari compatibility.
+- Enhanced optional Concert Hall (`hall.py`) with `?embed=1` iframe theme sync, side-by-side version comparison cards, dual timed whole-work plans with single-unit swap, optional OpenAI-compatible AI (`AI_BASE_URL`), and `roon-companion scan-hall` CLI.
+- Added read-only `tools/roon_image_audit.py` CLI and desensitized `skills/roon-music-library/SKILL.md`.
+
+## 0.1.0
+
+- Initial clean-room local web remote, far-field display, explicit configuration, owner-only token storage, optional catalogue-backed concert hall, privacy gate, and CI.
