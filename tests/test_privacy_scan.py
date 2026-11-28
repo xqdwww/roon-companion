@@ -16,6 +16,8 @@ def test_private_path_and_binary_are_blocked():
     assert scan.inspect("src/example.py", private_path)
     assert scan.inspect("artwork.jpg", b"image")
     assert scan.inspect("src/module.py", b"\x00\x01")
+    assert scan.inspect(".env", b"ACCESS_TOKEN=synthetic_secret_value_12345")
+    assert scan.inspect("state/cache.txt", b"synthetic")
 
 
 def test_synthetic_public_text_is_allowed():

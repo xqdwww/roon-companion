@@ -8,14 +8,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT_EXTENSIONS = {".py", ".js", ".css", ".html", ".md", ".json", ".toml", ".yml", ".yaml", ".txt"}
 BLOCKED_EXTENSIONS = {".db", ".sqlite", ".flac", ".mp3", ".m4a", ".dsf", ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".ncm"}
+BLOCKED_NAMES = {"roon_token.txt", "catalogue.json", "config.json", ".env"}
+BLOCKED_DIRS = {"data", "logs", "state"}
 PATTERNS = {
     "home path": re.compile("/" + "Users/" + r"[A-Za-z0-9_.-]+/"),
     "mounted library": re.compile("/" + "Volumes/" + r"[A-Za-z0-9_.-]+"),
     "private network": re.compile(r"\b(?:10\.(?:\d{1,3}\.){2}\d{1,3}|192\.168\.(?:\d{1,3}\.)\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.(?:\d{1,3}\.)\d{1,3})\b"),
     "private key": re.compile("BEGIN " + r"(?:RSA |EC |OPENSSH )?PRIVATE KEY"),
     "literal credential": re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
+    "unquoted credential": re.compile(r"(?im)^\s*[A-Z0-9_]*(?:API_KEY|ACCESS_TOKEN|PASSWORD|SECRET)\s*=\s*[A-Za-z0-9_-]{16,}"),
 }
 
 
@@ -26,18 +28,21 @@ def git(*args: str) -> bytes:
 def inspect(label: str, data: bytes) -> list[str]:
     problems = []
     path = Path(label)
-    if path.suffix.lower() in BLOCKED_EXTENSIONS or path.name in {"roon_token.txt", "catalogue.json"}:
+    if (
+        path.suffix.lower() in BLOCKED_EXTENSIONS
+        or path.name in BLOCKED_NAMES
+        or set(path.parts) & BLOCKED_DIRS
+    ):
         problems.append(f"{label}: prohibited artifact")
     if len(data) > 1_000_000:
         problems.append(f"{label}: file exceeds 1 MiB")
     if b"\x00" in data[:4096]:
         problems.append(f"{label}: binary content")
         return problems
-    if path.suffix.lower() in TEXT_EXTENSIONS or path.name in {"LICENSE", ".gitignore"}:
-        value = data.decode("utf-8", "replace")
-        for name, pattern in PATTERNS.items():
-            if pattern.search(value):
-                problems.append(f"{label}: {name}")
+    value = data.decode("utf-8", "replace")
+    for name, pattern in PATTERNS.items():
+        if pattern.search(value):
+            problems.append(f"{label}: {name}")
     return problems
 
 
@@ -65,6 +70,8 @@ def main() -> int:
             if git("cat-file", "-t", oid).strip() != b"blob":
                 continue
             problems.extend(inspect(f"history:{label or oid[:12]}", git("cat-file", "-p", oid)))
+        for oid in git("rev-list", "--all").decode().splitlines():
+            problems.extend(inspect(f"commit:{oid[:12]}", git("cat-file", "-p", oid)))
     for problem in sorted(set(problems)):
         print(problem, file=sys.stderr)
     if problems:
