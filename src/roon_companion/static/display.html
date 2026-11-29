@@ -955,6 +955,37 @@ function tick() {
     }
   }
 }
+function applyDisplayLang() {
+  var lang = 'en';
+  try {
+    var m = /[?&]lang=(zh|en)\b/i.exec(location.search || '');
+    var pref = m ? m[1].toLowerCase() : (localStorage.getItem('roon_ui_lang') || 'auto').toLowerCase();
+    if (pref === 'en' || pref === 'zh') lang = pref;
+    else lang = String(navigator.language || 'en').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+  } catch (e) {}
+  if (lang !== 'en') return;
+  document.documentElement.lang = 'en';
+  document.title = 'Roon Companion · Vinyl Display';
+  var map = {
+    '更多 ▾': 'More ▾',
+    '上一首': 'Previous',
+    '下一首': 'Next',
+    '💿 切换黑胶 / 封面': '💿 Vinyl / Cover Mode',
+    '🔤 字号：标准': '🔤 Font: Normal',
+    '☀️ 常亮': '☀️ Keep Awake',
+    '🌙 亮度：明亮': '🌙 Brightness: High',
+    '🕒 待机时钟': '🕒 Standby Clock',
+    '全屏切换': 'Fullscreen',
+    '返回控制台': 'Back to Remote',
+    '▶ 立即整张播放今日一碟': '▶ Play Daily Album Now'
+  };
+  var nodes = document.querySelectorAll('#btnDispMore, #dispMoreMenu button, #dispMoreMenu span, #dispMoreMenu a, .clk-d-btn');
+  for (var i = 0; i < nodes.length; i++) {
+    var t = (nodes[i].textContent || '').trim();
+    if (map[t]) nodes[i].textContent = map[t];
+  }
+}
+applyDisplayLang();
 setInterval(tick, 200);
 pollState();
 connectWS();

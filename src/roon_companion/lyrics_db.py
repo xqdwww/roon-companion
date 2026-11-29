@@ -286,6 +286,24 @@ class CompanionDB:
                     criteria_json TEXT NOT NULL,
                     created_at INTEGER
                 );
+
+                CREATE TABLE IF NOT EXISTS wantlist (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    want_key TEXT UNIQUE NOT NULL,
+                    kind TEXT DEFAULT 'album',
+                    title TEXT NOT NULL,
+                    artist TEXT DEFAULT '',
+                    album TEXT DEFAULT '',
+                    cover_url TEXT DEFAULT '',
+                    provider TEXT DEFAULT '',
+                    external_id TEXT DEFAULT '',
+                    album_id TEXT DEFAULT '',
+                    web_url TEXT DEFAULT '',
+                    album_web_url TEXT DEFAULT '',
+                    source_note TEXT DEFAULT '',
+                    created_at INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_want_time ON wantlist(created_at DESC);
             """)
             fb_cnt = c.execute("SELECT COUNT(*) AS n FROM filter_bookmarks").fetchone()["n"]
             if fb_cnt == 0:
@@ -1026,3 +1044,105 @@ class CompanionDB:
         with self._lock, closing(self._conn()) as c:
             with c:
                 c.execute("DELETE FROM filter_bookmarks WHERE id=?", (int(fb_id),))
+
+    # --- Cross-Device Wantlist ("稍后查 / 待听心愿单") ---
+    def has_in_library(self, title: str = "", artist: str = "", album: str = "") -> bool:
+        nt = norm_key(title)
+        na = norm_key(artist)
+        nal = norm_key(album)
+        if not nt and not nal:
+            return False
+        with self._lock, closing(self._conn()) as c:
+            if nal:
+                rows = c.execute(
+                    "SELECT norm_artist FROM tracks_index WHERE norm_album = ? LIMIT 10",
+                    (nal,),
+                ).fetchall()
+                if rows:
+                    if not na:
+                        return True
+                    for r in rows:
+                        ra = r["norm_artist"] or ""
+                        if ra and (na == ra or na in ra or ra in na):
+                            return True
+            if nt:
+                rows = c.execute(
+                    "SELECT norm_artist FROM tracks_index WHERE norm_title = ? LIMIT 10",
+                    (nt,),
+                ).fetchall()
+                if rows:
+                    if not na:
+                        return True
+                    for r in rows:
+                        ra = r["norm_artist"] or ""
+                        if ra and (na == ra or na in ra or ra in na):
+                            return True
+        return False
+
+    def list_wantlist(self, limit: int = 200) -> list[dict]:
+        with self._lock, closing(self._conn()) as c:
+            rows = c.execute(
+                "SELECT * FROM wantlist ORDER BY created_at DESC, id DESC LIMIT ?",
+                (max(1, min(int(limit or 200), 500)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def add_wantlist_item(self, data: dict) -> dict | None:
+        title = str(data.get("title") or data.get("album") or "").strip()[:240]
+        if not title:
+            return None
+        kind = "song" if str(data.get("kind") or "").strip().lower() == "song" else "album"
+        artist = str(data.get("artist") or "").strip()[:240]
+        album = str(data.get("album") or (title if kind == "album" else "")).strip()[:240]
+        cover_url = str(data.get("cover_url") or "").strip()[:500]
+        provider = str(data.get("provider") or "").strip().lower()[:40]
+        external_id = str(data.get("external_id") or data.get("id") or "").strip()[:120]
+        album_id = str(data.get("album_id") or (external_id if kind == "album" else "")).strip()[:120]
+        web_url = str(data.get("web_url") or "").strip()[:500]
+        album_web_url = str(data.get("album_web_url") or (web_url if kind == "album" else "")).strip()[:500]
+        source_note = str(data.get("source_note") or "").strip()[:240]
+        key_base = norm_key(album) if (kind == "album" and norm_key(album)) else norm_key(title)
+        want_key = f"{kind}|{norm_key(artist)}|{key_base}"
+        now = int(time.time())
+        with self._lock, closing(self._conn()) as c:
+            with c:
+                c.execute(
+                    """INSERT INTO wantlist
+                       (want_key, kind, title, artist, album, cover_url, provider,
+                        external_id, album_id, web_url, album_web_url, source_note, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(want_key) DO UPDATE SET
+                         title=excluded.title,
+                         artist=CASE WHEN excluded.artist<>'' THEN excluded.artist ELSE wantlist.artist END,
+                         album=CASE WHEN excluded.album<>'' THEN excluded.album ELSE wantlist.album END,
+                         cover_url=CASE WHEN excluded.cover_url<>'' THEN excluded.cover_url ELSE wantlist.cover_url END,
+                         provider=CASE WHEN excluded.provider<>'' THEN excluded.provider ELSE wantlist.provider END,
+                         external_id=CASE WHEN excluded.external_id<>'' THEN excluded.external_id ELSE wantlist.external_id END,
+                         album_id=CASE WHEN excluded.album_id<>'' THEN excluded.album_id ELSE wantlist.album_id END,
+                         web_url=CASE WHEN excluded.web_url<>'' THEN excluded.web_url ELSE wantlist.web_url END,
+                         album_web_url=CASE WHEN excluded.album_web_url<>'' THEN excluded.album_web_url ELSE wantlist.album_web_url END,
+                         source_note=CASE WHEN excluded.source_note<>'' THEN excluded.source_note ELSE wantlist.source_note END,
+                         created_at=excluded.created_at""",
+                    (
+                        want_key,
+                        kind,
+                        title,
+                        artist,
+                        album,
+                        cover_url,
+                        provider,
+                        external_id,
+                        album_id,
+                        web_url,
+                        album_web_url,
+                        source_note,
+                        now,
+                    ),
+                )
+                row = c.execute("SELECT * FROM wantlist WHERE want_key=?", (want_key,)).fetchone()
+                return dict(row) if row else None
+
+    def delete_wantlist_item(self, item_id: int) -> None:
+        with self._lock, closing(self._conn()) as c:
+            with c:
+                c.execute("DELETE FROM wantlist WHERE id=?", (int(item_id),))

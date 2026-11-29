@@ -36,6 +36,7 @@ from .config import Config, env_locked_settings, load_config
 from .daily_album import DailyAlbumCurator
 from .lyrics_db import CompanionDB, norm_key
 from .music_catalog import (
+    build_netease_desktop_orpheus_url,
     get_music_provider_meta,
     list_music_presets,
     search_music_catalog,
@@ -1535,6 +1536,50 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             None,
             lambda: search_music_catalog(m_cfg, q, limit=limit, provider_override=provider),
         )
+
+    def _enrich_wantlist_items(items: list[dict]) -> list[dict]:
+        owned_alb_norms = {norm_key(a.get("title") or "") for a in _albums_cache() if a.get("title")}
+        out = []
+        for it in items:
+            row = dict(it)
+            alb_n = norm_key(row.get("album") or "")
+            in_lib = bool(alb_n and alb_n in owned_alb_norms) or db.has_in_library(
+                row.get("title") or "", row.get("artist") or "", row.get("album") or ""
+            )
+            row["in_library"] = in_lib
+            prov = (row.get("provider") or "").lower()
+            aid = str(row.get("album_id") or "").strip()
+            eid = str(row.get("external_id") or "").strip()
+            if prov == "netease":
+                if aid:
+                    row["album_desktop_app_url"] = build_netease_desktop_orpheus_url("album", aid, "download")
+                    row["album_app_url"] = f"orpheus://album/{aid}"
+                if eid:
+                    kind = "album" if row.get("kind") == "album" else "song"
+                    row["desktop_app_url"] = build_netease_desktop_orpheus_url(kind, eid, "download")
+                    row["app_url"] = f"orpheus://{kind}/{eid}"
+            out.append(row)
+        return out
+
+    @app.get("/api/wantlist")
+    def api_list_wantlist(limit: int = 200):
+        return {"items": _enrich_wantlist_items(db.list_wantlist(limit))}
+
+    @app.post("/api/wantlist")
+    async def api_add_wantlist(req: Request):
+        try:
+            b = await req.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "无效的请求体"}, status_code=400)
+        item = db.add_wantlist_item(b if isinstance(b, dict) else {})
+        if not item:
+            return JSONResponse({"ok": False, "error": "缺少曲目或专辑名称"}, status_code=400)
+        return {"ok": True, "item": item, "items": _enrich_wantlist_items(db.list_wantlist(200))}
+
+    @app.delete("/api/wantlist/{item_id}")
+    def api_del_wantlist(item_id: int):
+        db.delete_wantlist_item(item_id)
+        return {"ok": True, "items": _enrich_wantlist_items(db.list_wantlist(200))}
 
     # --- Sleep Timer, Alarms, Stats, Favorites ---
     @app.post("/api/sleep")

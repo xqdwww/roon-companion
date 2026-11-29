@@ -465,3 +465,96 @@ def test_settings_api_endpoints_auth_and_hot_reload(tmp_path: Path, monkeypatch:
         r_rst = client.post("/api/settings/reset", headers=headers, json={})
         assert r_rst.status_code == 200
         assert r_rst.json()["settings"]["music"]["provider"] == "apple_music"
+
+
+def test_wantlist_crud_dedup_in_library_and_auth(tmp_path: Path) -> None:
+    tok = "w" * 32
+    bridge = _FakeBridge()
+    bridge.albums_cache = [
+        {"title": "Kind of Blue", "subtitle": "Miles Davis", "image_key": "k1"},
+    ]
+    cfg = Config(
+        bind="127.0.0.1",
+        state_dir=tmp_path / "state_want",
+        max_volume=80,
+        access_token=tok,
+    )
+    app = create_app(cfg, bridge=bridge)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # Unauthenticated rejected
+        assert client.get("/api/wantlist").status_code == 401
+        assert client.post("/api/wantlist", json={"title": "Demo"}).status_code == 401
+        assert client.delete("/api/wantlist/1").status_code == 401
+
+        # Empty initially
+        r0 = client.get("/api/wantlist", headers=headers)
+        assert r0.status_code == 200 and r0.json()["items"] == []
+
+        # Save an unowned NetEase album -> gets Desktop 3.x explicit download URI + in_library=False
+        r1 = client.post(
+            "/api/wantlist",
+            headers=headers,
+            json={
+                "kind": "album",
+                "title": "A Love Supreme",
+                "artist": "John Coltrane",
+                "album": "A Love Supreme",
+                "provider": "netease",
+                "album_id": "36958010",
+                "album_web_url": "https://music.163.com/#/album?id=36958010",
+                "source_note": "Radio pin",
+            },
+        )
+        assert r1.status_code == 200
+        items1 = r1.json()["items"]
+        assert len(items1) == 1
+        assert items1[0]["in_library"] is False
+        desk_uri = items1[0]["album_desktop_app_url"]
+        assert desk_uri.startswith("orpheus://")
+        decoded = json.loads(base64.b64decode(desk_uri[len("orpheus://") :]).decode("utf-8"))
+        assert decoded == {"type": "album", "id": "36958010", "cmd": "download"}
+
+        # Duplicate save upserts without creating duplicate rows
+        r_dup = client.post(
+            "/api/wantlist",
+            headers=headers,
+            json={
+                "kind": "album",
+                "title": "A Love Supreme",
+                "artist": "John Coltrane",
+                "album": "A Love Supreme",
+                "provider": "netease",
+                "album_id": "36958010",
+                "source_note": "Updated note",
+            },
+        )
+        assert r_dup.status_code == 200
+        assert len(r_dup.json()["items"]) == 1
+        assert r_dup.json()["items"][0]["source_note"] == "Updated note"
+
+        # Save an album already in Roon library -> in_library=True
+        r2 = client.post(
+            "/api/wantlist",
+            headers=headers,
+            json={
+                "kind": "album",
+                "title": "Kind of Blue",
+                "artist": "Miles Davis",
+                "album": "Kind of Blue",
+                "provider": "apple_music",
+            },
+        )
+        assert r2.status_code == 200
+        by_title = {it["title"]: it for it in r2.json()["items"]}
+        assert len(by_title) == 2
+        assert by_title["Kind of Blue"]["in_library"] is True
+        assert by_title["A Love Supreme"]["in_library"] is False
+
+        # Delete item
+        wid = by_title["A Love Supreme"]["id"]
+        r_del = client.delete(f"/api/wantlist/{wid}", headers=headers)
+        assert r_del.status_code == 200
+        assert len(r_del.json()["items"]) == 1
+        assert r_del.json()["items"][0]["title"] == "Kind of Blue"
