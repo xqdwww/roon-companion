@@ -5736,35 +5736,69 @@ function setSpecsTab(tab) {
   if (_specsTab === 'specs') loadSpecsSheetData();
   else loadTrailSheetData();
 }
+function saveBriefTargetToWantlist() {
+  var b = _briefCache;
+  if (b && b.ok && (b.resolved_album || b.resolved_title)) {
+    var ttl = b.resolved_album || b.resolved_title;
+    saveWantlistPayload({
+      kind: b.resolved_album ? 'album' : 'song',
+      title: ttl,
+      artist: b.resolved_artist || '',
+      album: b.resolved_album || b.resolved_title || '',
+      provider: _neModalProvider || getActiveMusicProviderId(),
+      source_note: b.is_radio
+        ? (b.resolved_title && b.resolved_title !== ttl ? (L('电台随手记 · ', 'Radio · ') + b.resolved_title) : L('电台随手记', 'Pinned from Radio'))
+        : L('播放随手记', 'Pinned from Now Playing')
+    }, L('已加入待查清单：《', 'Saved to Wantlist: ') + ttl + L('》', ''));
+    return;
+  }
+  toggleNowWantlist();
+}
+function searchBriefTargetOnline() {
+  var b = _briefCache;
+  closeSpecsSheet();
+  if (b && b.ok && (b.resolved_album || b.resolved_title)) {
+    var q = [b.resolved_artist, b.resolved_album || b.resolved_title].filter(Boolean).join(' ').trim();
+    if (q) {
+      openNeSearchSheet(q, b.resolved_album ? 'albums' : 'songs');
+      return;
+    }
+  }
+  searchNowPlayingOnNetease();
+}
 function renderTrackAiBriefBox() {
   var slot = $('specsAiSlot');
   if (!slot) return;
   var cur = getZone();
   var np = cur && cur.now_playing;
-  var savedNow = !!(np && findNowPlayingWantItem(np));
+  var b = _briefCache;
+  var savedNow = (b && b.ok && (b.resolved_album || b.resolved_title))
+    ? isSavedInWantlist(b.resolved_album ? 'album' : 'song', b.resolved_artist || '', b.resolved_album || b.resolved_title)
+    : !!(np && findNowPlayingWantItem(np));
   var quickRow = '<div class="ai-brief-acts">' +
-    '<button type="button" id="btnSpecsWant" class="btn sm' + (savedNow ? ' gold' : '') + '" style="min-height:32px;padding:0 11px;font-size:12px" onclick="toggleNowWantlist()">' + (savedNow ? L('✓ 已在待查', '✓ Saved') : L('🔖 加入待查', '🔖 Save for Later')) + '</button>' +
-    '<button type="button" class="btn sm" style="min-height:32px;padding:0 11px;font-size:12px" onclick="closeSpecsSheet();searchNowPlayingOnNetease()">' + L('🔍 在线查找', '🔍 Search Online') + '</button>' +
+    '<button type="button" id="btnSpecsWant" class="btn sm' + (savedNow ? ' gold' : '') + '" style="min-height:32px;padding:0 11px;font-size:12px" onclick="saveBriefTargetToWantlist()">' + (savedNow ? L('✓ 已在待查', '✓ Saved') : L('🔖 加入待查', '🔖 Save for Later')) + '</button>' +
+    '<button type="button" class="btn sm" style="min-height:32px;padding:0 11px;font-size:12px" onclick="searchBriefTargetOnline()">' + L('🔍 在线查找', '🔍 Search Online') + '</button>' +
   '</div>';
 
   if (_briefLoading) {
     slot.innerHTML =
       '<div class="ai-brief-card">' +
         '<div class="ai-brief-head"><span class="ai-brief-badge">✨ ' + L('AI 唱片解读', 'AI Album & Track Guide') + '</span></div>' +
-        '<div style="font-size:12.5px;color:var(--muted);padding:4px 0">' + L('正在解读这张专辑 / 电台曲目...', 'Reading this album / radio track...') + '</div>' +
+        '<div style="font-size:12.5px;color:var(--muted);padding:4px 0">' + L('正在解读这首歌与所属专辑...', 'Reading this track & album...') + '</div>' +
         quickRow +
       '</div>';
     return;
   }
-  var b = _briefCache;
   if (!b) {
     slot.innerHTML = '';
     return;
   }
   if (!b.ok || (!b.story && !b.headline)) {
-    var msg = (b.reason === 'disabled')
-      ? L('AI 解读未开启，可在「⚙ 设置 → AI 接口」启用后自动解读本地与电台曲目。', 'AI Guide is disabled. Enable an AI provider in Settings to explain albums and radio tracks.')
-      : L('AI 暂时未能返回解读，可点右侧重试。', 'AI guide temporarily unavailable — tap Retry.');
+    var msg = (b.reason === 'station_no_track')
+      ? L('当前电台处于停止或未推送歌名状态（停止时 Roon 会清空电台曲名），请先按播放待显示歌名后再点 ⓘ。', 'Live radio is stopped or has not pushed track metadata yet. Press Play first, then tap ⓘ.')
+      : ((b.reason === 'disabled')
+        ? L('AI 解读未开启，可在「⚙ 设置 → AI 接口」启用后自动解读本地与电台曲目。', 'AI Guide is disabled. Enable an AI provider in Settings to explain albums and radio tracks.')
+        : L('AI 暂时未能返回解读，可点右侧重试。', 'AI guide temporarily unavailable — tap Retry.'));
     slot.innerHTML =
       '<div class="ai-brief-card">' +
         '<div class="ai-brief-head">' +
@@ -5772,12 +5806,17 @@ function renderTrackAiBriefBox() {
           '<button type="button" class="btn sm" style="padding:2px 8px;font-size:11px;min-height:26px" onclick="loadTrackAiBrief(true)">↻ ' + L('重试', 'Retry') + '</button>' +
         '</div>' +
         '<div style="font-size:12.5px;color:var(--muted);line-height:1.5">' + esc(msg) + '</div>' +
-        quickRow +
+        (b.reason === 'station_no_track' ? '' : quickRow) +
       '</div>';
     return;
   }
+  if ($('specsSheetTitle') && (b.resolved_album || b.resolved_title)) {
+    $('specsSheetTitle').textContent = b.resolved_album || b.resolved_title;
+  }
   var modelTag = b.model ? (' · ' + b.model) : '';
-  var srcLabel = (b.is_radio ? L('✨ 电台曲目 AI 解读', '✨ AI Radio Track Guide') : L('✨ AI 专辑解读', '✨ AI Album Guide')) + modelTag;
+  var srcLabel = (b.resolved_from_history
+    ? L('✨ 电台最近一首 AI 解读', '✨ AI Guide (Last Radio Track)')
+    : (b.is_radio ? L('✨ 电台曲目 AI 解读', '✨ AI Radio Track Guide') : L('✨ AI 专辑解读', '✨ AI Album Guide'))) + modelTag;
   slot.innerHTML =
     '<div class="ai-brief-card">' +
       '<div class="ai-brief-head">' +

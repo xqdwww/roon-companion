@@ -647,3 +647,14 @@ def test_track_ai_brief_radio_parsing_and_caching(tmp_path: Path, monkeypatch: p
         assert r_cached.status_code == 200
         assert r_cached.json()["cached"] is True
         assert calls["n"] == 1
+
+        # Bare radio station name with NO history must NOT call AI (returns station_no_track)
+        r_st = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Cinemix 电影原声配乐", "artist": "", "album": ""},
+            headers=headers,
+        )
+        assert r_st.status_code == 200
+        assert r_st.json()["ok"] is False
+        assert r_st.json()["reason"] == "station_no_track"
+        assert calls["n"] == 1

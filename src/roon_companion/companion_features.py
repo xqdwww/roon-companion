@@ -574,13 +574,37 @@ class CompanionFeaturesEngine:
             elif len(segs) == 2:
                 raw_a, raw_t = segs[0], segs[1]
 
+        station_only = bool(station and not raw_t and not raw_a and not raw_al)
         return {
-            "title": raw_t or str(title or "").strip(),
+            "title": raw_t if not station_only else "",
             "artist": raw_a,
             "album": raw_al,
             "is_radio": bool(station or t_is_st or a_is_st or al_is_st),
             "station_name": station,
+            "station_only": station_only,
         }
+
+    def _lookup_last_station_track(self, station_name: str) -> dict[str, str] | None:
+        st = str(station_name or "").strip()
+        if not st or not self.db:
+            return None
+        try:
+            with self.db._lock, closing(self.db._conn()) as c:
+                row = c.execute(
+                    "SELECT title, artist, album FROM play_history "
+                    "WHERE title = ? AND (COALESCE(artist,'') != '' OR COALESCE(album,'') != '') "
+                    "ORDER BY id DESC LIMIT 1",
+                    (st,),
+                ).fetchone()
+                if row:
+                    return {
+                        "title": str(row["title"] or ""),
+                        "artist": str(row["artist"] or ""),
+                        "album": str(row["album"] or ""),
+                    }
+        except Exception:
+            pass
+        return None
 
     def get_track_ai_brief(
         self,
@@ -593,6 +617,35 @@ class CompanionFeaturesEngine:
         """Generate (and cache) a concise AI explainer for the currently playing album or live radio track."""
         lang_clean = "en" if str(lang or "").strip().lower().startswith("en") else "zh"
         parsed = self._parse_subject_fields(title, artist, album)
+        resolved_from_history = False
+        if parsed.get("station_only"):
+            last_tr = self._lookup_last_station_track(parsed.get("station_name") or title)
+            if last_tr:
+                parsed = self._parse_subject_fields(
+                    last_tr["title"], last_tr["artist"], last_tr["album"]
+                )
+                resolved_from_history = True
+            else:
+                return {
+                    "ok": False,
+                    "source": "local",
+                    "model": "",
+                    "fallback_from": "",
+                    "cached": False,
+                    "is_radio": True,
+                    "station_name": parsed.get("station_name") or str(title or "").strip(),
+                    "resolved_from_history": False,
+                    "resolved_title": "",
+                    "resolved_artist": "",
+                    "resolved_album": "",
+                    "subject": parsed.get("station_name") or str(title or "").strip(),
+                    "headline": "",
+                    "story": "",
+                    "listen_for": "",
+                    "reason": "station_no_track",
+                    "message": "当前电台未推送具体曲目名（停止时 Roon 会清空电台歌名），请先按播放待显示歌名后再点 ⓘ",
+                }
+
         p_title = parsed["title"]
         p_artist = parsed["artist"]
         p_album = parsed["album"]
@@ -600,7 +653,7 @@ class CompanionFeaturesEngine:
         station = parsed["station_name"]
 
         if not p_title and not p_album:
-            return {"ok": False, "source": "local", "reason": "empty_metadata"}
+            return {"ok": False, "source": "local", "reason": "station_no_track" if is_radio else "empty_metadata"}
 
         specs = {} if is_radio else self.get_track_specs(p_title or title, p_artist or artist, p_album or album)
         found_local = bool(specs.get("found_local"))
@@ -619,6 +672,10 @@ class CompanionFeaturesEngine:
             if cached and (time.time() - float(cached.get("ts") or 0)) < 7 * 86400:
                 out = dict(cached.get("data") or {})
                 out["cached"] = True
+                out["resolved_from_history"] = resolved_from_history
+                out.setdefault("resolved_title", eff_title)
+                out.setdefault("resolved_artist", eff_artist)
+                out.setdefault("resolved_album", eff_album)
                 return out
 
         ai_cfg = _resolve_ai_cfg(self.cfg, self.settings_mgr)
@@ -734,6 +791,10 @@ class CompanionFeaturesEngine:
             "cached": False,
             "is_radio": is_radio,
             "station_name": station,
+            "resolved_from_history": resolved_from_history,
+            "resolved_title": eff_title,
+            "resolved_artist": eff_artist,
+            "resolved_album": eff_album,
             "subject": subj,
             "headline": headline,
             "story": story,
