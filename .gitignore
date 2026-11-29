@@ -22,5 +22,6 @@ logs/
 *.jpg
 *.jpeg
 *.png
+!docs/screenshots/*.png
 *.webp
 catalogue.json
