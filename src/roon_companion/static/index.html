@@ -232,6 +232,9 @@ html, body {
 .np-badges {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 7px;
 }
+.np-badges:empty { display: none; }
+button:focus { outline: none; }
+button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset: 2px; }
 .np-actions {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
   margin-top: 8px;
@@ -253,15 +256,58 @@ html, body {
   background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.5); color: #ff5b52;
 }
 .np-icon-btn svg { width: 18px; height: 18px; display: block; }
-/* Collapsible DJ Card */
-#djCard.collapsed #djBody { display: none; }
-#djCard.collapsed .sec-head { margin-bottom: 0; }
-.dj-toggle-btn {
-  display: inline-flex; align-items: center; background: none; border: none; padding: 0;
-  color: var(--text); font-size: 14.5px; font-weight: 700; cursor: pointer; min-height: 32px;
+/* Fixed-Height Quick DJ Trigger Bar + Spotlight Modal */
+.dj-bar-card {
+  display: flex; align-items: center;
+  padding: 8px 10px;
 }
-.dj-toggle-arrow { margin-left: 6px; font-size: 12px; color: var(--muted); transition: transform 0.18s; }
-#djCard:not(.collapsed) .dj-toggle-arrow { transform: rotate(180deg); }
+.dj-launch-btn {
+  flex: 1; min-width: 0; height: 36px;
+  display: flex; align-items: center;
+  padding: 0 11px; border-radius: 11px;
+  background: rgba(255,255,255,0.055); border: 1px solid var(--border);
+  color: var(--muted); font-size: 13px; font-weight: 500;
+  cursor: pointer; text-align: left; margin-right: 8px;
+  touch-action: manipulation;
+  transition: background 0.16s, border-color 0.16s, color 0.16s, transform 0.12s;
+}
+.dj-launch-btn:hover {
+  background: rgba(255,255,255,0.09); border-color: rgba(229,190,103,0.42); color: var(--text);
+}
+.dj-launch-btn:active { transform: scale(0.99); }
+.dj-launch-ico { flex-shrink: 0; margin-right: 8px; opacity: 0.85; color: var(--gold); }
+.dj-launch-txt {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dj-kbd-hint {
+  flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 5px;
+  font-size: 11px; font-weight: 700;
+  background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--muted);
+}
+.dj-rand-btn { flex-shrink: 0; height: 36px; padding: 0 13px; }
+.dj-modal-head {
+  display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 14px;
+}
+.dj-modal-title { font-size: 18px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
+.dj-modal-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.dj-modal-sec-lbl {
+  font-size: 11.5px; font-weight: 700; color: var(--muted); margin: 14px 0 8px; letter-spacing: 0.2px;
+}
+.dj-modal-chips {
+  display: flex; flex-wrap: wrap; margin-top: 0; margin-right: -8px; gap: 0;
+}
+.dj-modal-chips .dchip {
+  margin: 0 8px 8px 0; padding: 8px 13px; font-size: 12.5px; font-weight: 600;
+  transition: transform 0.12s, background 0.16s, border-color 0.16s, color 0.16s;
+}
+.dj-modal-chips .dchip:hover {
+  border-color: rgba(229,190,103,0.45); background: var(--gold-dim); color: var(--gold);
+}
+.dj-modal-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.dj-modal-tip { font-size: 11.5px; color: var(--muted); }
 /* Specs, Booklets, Trail, Clues, Bookmarks, Radio Preview */
 .spec-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
@@ -1110,45 +1156,58 @@ pre.yaml {
     max-width: 1200px;
     padding-left: calc(env(safe-area-inset-left, 0px) + 12px);
     padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
-    padding-bottom: calc(var(--safe-b) + 86px);
+    padding-bottom: calc(var(--safe-b) + 76px);
   }
-  .topbar { padding: 10px 20px 12px; }
+  .topbar { padding: 10px 20px 10px; }
   .page { padding: 8px 20px 26px; }
+  #tab-play.active {
+    display: flex; flex-direction: column; justify-content: center; flex: 1;
+    padding: 4px 20px 0;
+  }
 
-  /* Tab 1 (Play): Equal-Height Apple Music Console (Volume Top-Right, DJ Bottom-Left) */
+  /* Tab 1 (Play): Viewport-Locked Full-Screen Apple Music Console */
   .play-grid {
     display: grid;
     grid-template-columns: minmax(340px, 42%) 1fr;
-    grid-template-rows: auto auto 1fr;
-    column-gap: 24px;
+    grid-template-rows: auto 1fr auto;
+    column-gap: 26px;
     row-gap: 0;
     align-items: stretch;
+    width: 100%;
+    height: calc(100vh - 148px);
+    height: calc(100dvh - 148px);
+    min-height: 520px;
+    max-height: 860px;
   }
   .play-hero {
     grid-column: 1; grid-row: 1 / 3;
-    display: flex; flex-direction: column; justify-content: flex-start;
+    display: flex; flex-direction: column; justify-content: center;
+    min-height: 0;
   }
   #djCard {
     grid-column: 1; grid-row: 3;
-    margin-top: 22px; margin-bottom: 0; align-self: end;
+    margin-top: 12px; margin-bottom: 0; align-self: end;
   }
   #volCard {
     grid-column: 2; grid-row: 1;
     margin-bottom: 12px; padding: 12px 16px;
   }
-  .stage-wrap { max-width: 292px; margin: 0 auto 12px; }
+  .stage-wrap {
+    width: 39vh; max-width: 320px; min-width: 220px;
+    margin: 0 auto 14px;
+  }
   /* On wide iPad, keep cover ALWAYS visible on left; lyrics live permanently on right! */
   #coverBox { display: block !important; cursor: default; }
   #lyricsPanel { display: none !important; }
   #lyrPill { display: none !important; }
   .np-meta { margin-bottom: 10px; }
-  .np-title { font-size: 21px; }
+  .np-title { font-size: 22px; }
   .seek-wrap { margin: 2px 2px 10px; }
-  .transport { max-width: 308px; margin: 0 auto 2px; }
+  .transport { max-width: 316px; margin: 0 auto 0; }
   .tbtn.play { width: 58px; height: 58px; }
   .vmute-btn { height: 30px; padding: 0 11px; }
 
-  /* Right Column Panel Switcher + Equal-Height Stretch Stage */
+  /* Right Column Panel Switcher + Full-Viewport Equal-Height Stage */
   .play-right {
     grid-column: 2; grid-row: 2 / 4;
     min-width: 0; min-height: 0;
@@ -1166,7 +1225,7 @@ pre.yaml {
   }
   .play-right-tabs button.active { background: var(--gold); color: #12100a; }
   .play-right-stage {
-    position: relative; flex: 1 1 0; min-height: 340px;
+    position: relative; flex: 1 1 0; min-height: 0;
   }
   .ipad-lyrics-card {
     display: flex; flex-direction: column;
@@ -1178,10 +1237,10 @@ pre.yaml {
     overflow: hidden;
   }
   .ipad-lyrics-scroll {
-    flex: 1; overflow-y: auto; padding: 48px 26px 140px;
+    flex: 1; overflow-y: auto; padding: 40px 26px 140px;
     scroll-behavior: smooth; scrollbar-width: none; text-align: left;
-    -webkit-mask-image: linear-gradient(transparent 0%, #000 10%, #000 86%, transparent 100%);
-    mask-image: linear-gradient(transparent 0%, #000 10%, #000 86%, transparent 100%);
+    -webkit-mask-image: linear-gradient(transparent 0%, #000 7%, #000 88%, transparent 100%);
+    mask-image: linear-gradient(transparent 0%, #000 7%, #000 88%, transparent 100%);
   }
   .ipad-lyrics-scroll::-webkit-scrollbar { display: none; }
   .ipad-lyrics-scroll .lyr-line {
@@ -1254,34 +1313,39 @@ pre.yaml {
   .tab-item svg { width: 19px; height: 19px; margin-bottom: 0; margin-right: 6px; }
   .sheet { max-width: 680px; border-radius: 20px; margin-bottom: 20px; border: 1px solid rgba(255,255,255,0.14); }
   .sheet-bg { align-items: center; }
+  .dj-modal-bg { align-items: center; padding-bottom: 8vh; }
+  .dj-modal {
+    max-width: 560px; border-radius: 22px; padding: 20px 22px 18px;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.58);
+  }
+}
+
+@media (min-width: 1020px) {
+  .stage-wrap { width: 39vh; max-width: 364px; }
 }
 
 @media (min-width: 1120px) {
   .alb-grid { grid-template-columns: repeat(5, 1fr); }
 }
 
-/* Compact height adjustment for classic 4:3 iPad landscape (1024x768) */
+/* Compact height adjustment for classic 4:3 iPad landscape (1024x768) & 1280x800 */
 @media (min-width: 820px) and (max-height: 800px) {
   .shell { padding-top: calc(var(--safe-t) + 2px); padding-bottom: calc(var(--safe-b) + 74px); }
   .topbar { padding: 6px 20px 6px; }
   .page { padding: 4px 20px 14px; }
+  #tab-play.active { padding: 2px 20px 0; }
+  .play-grid {
+    height: calc(100vh - 128px);
+    height: calc(100dvh - 128px);
+    min-height: 490px;
+  }
   #volCard { margin-bottom: 8px; padding: 9px 14px; }
   #volCard .vol-head { margin-bottom: 6px !important; }
   #volCard input[type="range"] { margin: 6px 0; }
-  #djCard { margin-top: 10px; padding: 8px 12px; }
-  #djCard .sec-head { margin: 0 0 6px; }
-  #djCard.collapsed { padding: 6px 12px; }
-  #djCard.collapsed .sec-head { margin: 0; }
-  #djCard .dj-chips {
-    margin-top: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
-  }
-  #djCard .dj-chips::-webkit-scrollbar { display: none; }
-  #djCard .dchip { flex-shrink: 0; padding: 4px 9px; font-size: 11.5px; }
-  #djCard .text-in { height: 34px; font-size: 13px; }
-  #djCard .dj-row .btn { padding: 7px 14px; font-size: 13px; }
-  .stage-wrap { max-width: 276px; margin: 0 auto 8px; }
+  #djCard { margin-top: 10px; padding: 7px 9px; }
+  .stage-wrap { width: 38vh; max-width: 304px; min-width: 210px; margin: 0 auto 10px; }
   .np-meta { margin-bottom: 6px; }
-  .np-title { font-size: 22px; }
+  .np-title { font-size: 21px; }
   .np-artist { font-size: 15px; margin-top: 3px; }
   .np-album { font-size: 13px; margin-top: 1px; }
   .np-actions { margin-top: 6px; }
@@ -1294,8 +1358,8 @@ pre.yaml {
   .card { padding: 12px 14px; margin-bottom: 11px; }
   .vol-num { font-size: 20px; }
   .play-right-tabs { margin-bottom: 8px; }
-  .play-right-stage { min-height: 290px; }
-  .ipad-lyrics-scroll { padding: 36px 24px 110px; }
+  .play-right-stage { min-height: 0; }
+  .ipad-lyrics-scroll { padding: 30px 24px 110px; }
 }
 
 /* =========================================================
@@ -1495,6 +1559,15 @@ html[data-theme="light"] .sheet {
   background: #ffffff; border-color: rgba(0,0,0,0.10);
   box-shadow: 0 20px 54px rgba(0,0,0,0.18);
 }
+html[data-theme="light"] .dj-launch-btn {
+  background: rgba(0,0,0,0.035); border-color: rgba(0,0,0,0.08); color: var(--muted);
+}
+html[data-theme="light"] .dj-launch-btn:hover {
+  background: rgba(0,0,0,0.06); border-color: rgba(154,104,14,0.36); color: var(--text);
+}
+html[data-theme="light"] .dj-kbd-hint {
+  background: rgba(0,0,0,0.06); border-color: rgba(0,0,0,0.10); color: rgba(29,29,31,0.52);
+}
 html[data-theme="light"] .tr-row { border-bottom-color: rgba(0,0,0,0.06); }
 html[data-theme="light"] .switch { background: rgba(0,0,0,0.18); }
 html[data-theme="light"] #toast {
@@ -1626,28 +1699,14 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
         <input id="volBar" type="range" min="0" max="100" value="0">
       </div>
 
-      <!-- Home Quick Offline DJ & Random Full Album (Collapsible 44px bar by default on iPad!) -->
-      <div id="djCard" class="card collapsed">
-        <div class="sec-head" style="margin-top:0">
-          <button type="button" class="dj-toggle-btn" onclick="toggleDjCard()" aria-expanded="false" id="btnDjToggle">
-            <span>点歌 DJ</span><span class="dj-toggle-arrow">▾</span>
-          </button>
-          <button class="btn sm gold" onclick="playRandomAlbum()">随机整专</button>
-        </div>
-        <div id="djBody">
-          <div class="dj-row">
-            <input id="djInput" class="text-in" placeholder="歌手、曲目或风格（如：王菲 / 深夜爵士 30分钟后关）" onkeydown="if(event.key==='Enter')sendDJ()">
-            <button class="btn gold" onclick="sendDJ()">播放</button>
-          </div>
-          <div class="dj-chips">
-            <button class="dchip" onclick="quickDJ('深夜爵士 30分钟后关')">深夜爵士 30分关</button>
-            <button class="dchip" onclick="quickDJ('王菲')">王菲</button>
-            <button class="dchip" onclick="quickDJ('久石让')">久石让</button>
-            <button class="dchip" onclick="quickDJ('肖邦')">肖邦钢琴</button>
-            <button class="dchip" onclick="quickDJ('Spitz')">Spitz</button>
-            <button class="dchip" onclick="quickDJ('雨夜治愈')">雨夜治愈</button>
-          </div>
-        </div>
+      <!-- Home Quick Offline DJ Trigger Bar + Random Full Album (Fixed 1-row bar; opens Spotlight Modal) -->
+      <div id="djCard" class="card dj-bar-card">
+        <button type="button" class="dj-launch-btn" id="btnDjOpen" onclick="openDjModal()" title="打开点歌 DJ（快捷键 /）">
+          <svg class="dj-launch-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="dj-launch-txt">点歌 DJ · 歌手、曲目或风格...</span>
+          <span class="dj-kbd-hint ipad-only">/</span>
+        </button>
+        <button type="button" class="btn sm gold dj-rand-btn" onclick="playRandomAlbum()">随机整专</button>
       </div>
 
       <div id="playRight" class="play-right" data-pane="lyrics">
@@ -2036,6 +2095,38 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button id="spTabTrail" onclick="setSpecsTab('trail')">馆藏三步漫游</button>
     </div>
     <div id="specsSheetBody" class="sheet-tracks" style="max-height:64dvh"></div>
+  </div>
+</div>
+
+<!-- Spotlight Quick DJ Modal -->
+<div id="djSheetBg" class="sheet-bg dj-modal-bg" onclick="if(event.target===this)closeDjModal()">
+  <div class="sheet dj-modal">
+    <div class="dj-modal-head">
+      <div>
+        <div class="dj-modal-title">点歌 DJ</div>
+        <div class="dj-modal-sub">本地离线语义点播 · 支持歌手、曲目、流派与定时关机</div>
+      </div>
+      <button type="button" class="btn sm sheet-close-btn" onclick="closeDjModal()" aria-label="关闭">✕</button>
+    </div>
+    <div class="dj-row">
+      <input id="djInput" class="text-in" placeholder="歌手、曲目或风格（如：王菲 / 深夜爵士 30分钟后关）" onkeydown="if(event.key==='Enter')sendDJ();if(event.key==='Escape')closeDjModal();">
+      <button type="button" class="btn gold" onclick="sendDJ()">播放</button>
+    </div>
+    <div class="dj-modal-sec-lbl">快捷场景与常听</div>
+    <div class="dj-chips dj-modal-chips">
+      <button type="button" class="dchip" onclick="quickDJ('深夜爵士 30分钟后关')">🌙 深夜爵士 30分关</button>
+      <button type="button" class="dchip" onclick="quickDJ('雨夜治愈')">🌧 雨夜治愈</button>
+      <button type="button" class="dchip" onclick="quickDJ('王菲')">王菲</button>
+      <button type="button" class="dchip" onclick="quickDJ('久石让')">久石让</button>
+      <button type="button" class="dchip" onclick="quickDJ('肖邦')">肖邦钢琴</button>
+      <button type="button" class="dchip" onclick="quickDJ('Spitz')">Spitz</button>
+      <button type="button" class="dchip" onclick="quickDJ('古典音乐厅')">🎻 古典音乐厅</button>
+      <button type="button" class="dchip" onclick="quickDJ('电影原声')">🎬 电影原声</button>
+    </div>
+    <div class="dj-modal-foot">
+      <span class="dj-modal-tip">回车立即播放 · Esc 关闭</span>
+      <button type="button" class="btn sm gold" onclick="closeDjModal();playRandomAlbum()">🎲 随机整专</button>
+    </div>
   </div>
 </div>
 
@@ -3326,6 +3417,7 @@ async function sendDJ() {
   const q = $('djInput').value.trim();
   if (!q) return;
   const cur = getZone();
+  closeDjModal();
   toast(`DJ 正在为你点播：${q}...`);
   const r = await api('/api/dj', { zone_id: cur ? cur.zone_id : null, query: q });
   toast(r.message || (r.ok ? '已点播' : '未匹配到内容'));
@@ -4088,18 +4180,42 @@ function renderTasteCard() {
   `;
 }
 
-/* --- UI 1: Collapsible DJ Card --- */
-function toggleDjCard(forceOpen) {
-  var card = $('djCard');
-  var btn = $('btnDjToggle');
-  if (!card) return;
-  var willOpen = typeof forceOpen === 'boolean' ? forceOpen : card.classList.contains('collapsed');
-  card.classList.toggle('collapsed', !willOpen);
-  if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-  if (willOpen && $('djInput')) {
-    setTimeout(function() { try { $('djInput').focus(); } catch (e) {} }, 60);
+/* --- UI 1: Spotlight Quick DJ Modal --- */
+function openDjModal() {
+  var bg = $('djSheetBg');
+  if (!bg) return;
+  bg.classList.add('open');
+  if ($('djInput')) {
+    setTimeout(function() { try { $('djInput').focus(); $('djInput').select(); } catch (e) {} }, 60);
   }
 }
+function closeDjModal() {
+  var bg = $('djSheetBg');
+  if (bg) bg.classList.remove('open');
+}
+function toggleDjCard(forceOpen) {
+  var bg = $('djSheetBg');
+  if (!bg) return;
+  var willOpen = typeof forceOpen === 'boolean' ? forceOpen : !bg.classList.contains('open');
+  if (willOpen) openDjModal(); else closeDjModal();
+}
+document.addEventListener('keydown', function(e) {
+  if (!e) return;
+  var djBg = $('djSheetBg');
+  if (e.key === 'Escape' && djBg && djBg.classList.contains('open')) {
+    closeDjModal();
+    return;
+  }
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    var tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    var playTab = $('tab-play');
+    if (playTab && playTab.classList.contains('active')) {
+      e.preventDefault();
+      openDjModal();
+    }
+  }
+});
 
 /* --- B4 + A4: Recording Specs, Local Booklets & 3-Step Discovery Trail Sheet --- */
 var _specsTab = 'specs';
