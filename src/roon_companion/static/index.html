@@ -87,13 +87,48 @@ html, body {
 }
 @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.45;transform:scale(0.8)} }
 .top-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
   padding: 7px 11px; border-radius: 999px;
   background: var(--glass); border: 1px solid var(--border);
   color: var(--text); font-size: 12px; font-weight: 600;
   text-decoration: none; cursor: pointer; white-space: nowrap;
+  transition: transform 0.14s, background 0.16s, border-color 0.16s, color 0.16s;
 }
-.top-btn:active { transform: scale(0.95); background: var(--glass-hi); }
+.top-btn:active { transform: scale(0.94); background: var(--glass-hi); }
+.top-ico-btn {
+  position: relative;
+  width: 34px; height: 34px; padding: 0; border-radius: 50%; flex-shrink: 0;
+}
+.top-ico-btn svg { width: 16px; height: 16px; display: block; pointer-events: none; }
+.top-ico-btn.gold-tint {
+  background: var(--gold-dim); border-color: rgba(229,190,103,0.45); color: var(--gold);
+}
+@media (hover: hover) {
+  .top-ico-btn:hover { background: var(--glass-hi); border-color: rgba(229,190,103,0.4); }
+  .top-ico-btn[data-tip]::after {
+    content: attr(data-tip);
+    position: absolute; top: calc(100% + 7px); left: 50%;
+    transform: translate(-50%, -2px);
+    padding: 4px 9px; border-radius: 8px;
+    background: rgba(22, 24, 34, 0.94); color: #f5f5f7;
+    border: 1px solid rgba(255,255,255,0.14);
+    font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.32);
+    opacity: 0; pointer-events: none; z-index: 60;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+  }
+  .top-ico-btn.tip-right[data-tip]::after {
+    left: auto; right: 0; transform: translateY(-2px);
+  }
+  .top-ico-btn[data-tip]:hover::after,
+  .top-ico-btn[data-tip]:focus-visible::after {
+    opacity: 1; transform: translate(-50%, 0);
+  }
+  .top-ico-btn.tip-right[data-tip]:hover::after,
+  .top-ico-btn.tip-right[data-tip]:focus-visible::after {
+    opacity: 1; transform: translateY(0);
+  }
+}
 .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
 .conn-dot.ok { background: var(--green); }
 
@@ -1713,6 +1748,13 @@ html[data-theme="light"] #toast {
 html[data-theme="light"] .chip.sleep {
   background: rgba(0,113,227,0.11); color: #0066cc; border-color: rgba(0,113,227,0.28);
 }
+html[data-theme="light"] .top-ico-btn {
+  background: rgba(0,0,0,0.045); border-color: rgba(0,0,0,0.09); color: #202023;
+}
+html[data-theme="light"] .top-ico-btn.gold-tint,
+html[data-theme="light"] .top-btn.on {
+  background: rgba(154,104,14,0.13); border-color: rgba(154,104,14,0.42); color: #9a680e;
+}
 html[data-theme="light"] .np-icon-btn {
   background: rgba(0,0,0,0.05); border-color: rgba(0,0,0,0.10); color: #202023;
 }
@@ -1752,11 +1794,21 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
   <header class="topbar">
     <div id="connDot" class="conn-dot" title="Roon 连接状态"></div>
     <div id="zonePills" class="zone-pills"></div>
-    <button id="btnIpadNext" class="top-btn ipad-only" onclick="doCtrl('next')" title="iPad 快捷下一首" style="background:var(--gold-dim);border-color:rgba(229,190,103,0.45);color:var(--gold)">⏭ 下一首</button>
-    <button id="btnWake" class="top-btn ipad-only" onclick="toggleWakeLock()" title="防止 iPad 自动息屏">常亮</button>
-    <button id="btnDim" class="top-btn ipad-only" onclick="cycleDim()" title="夜间降亮">护眼</button>
-    <button class="top-btn" onclick="doTransfer()" title="切换播放区域">⇄ 接力</button>
-    <button id="btnTopSettings" class="top-btn" onclick="openSettingsModal()" title="AI 接口、网络音乐库与系统设置" aria-label="系统设置">⚙ 设置</button>
+    <button id="btnIpadNext" class="top-btn top-ico-btn gold-tint ipad-only" onclick="doCtrl('next')" data-tip="下一首" aria-label="下一首">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+    </button>
+    <button id="btnWake" class="top-btn top-ico-btn ipad-only" onclick="toggleWakeLock()" data-tip="屏幕常亮" aria-label="屏幕常亮">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>
+    </button>
+    <button id="btnDim" class="top-btn top-ico-btn ipad-only" onclick="cycleDim()" data-tip="护眼降亮" aria-label="护眼降亮">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button id="btnThemeToggle" class="top-btn top-ico-btn" onclick="toggleDayNightTheme()" data-tip="切换深色模式" aria-label="切换日夜主题">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+    <button id="btnTopSettings" class="top-btn top-ico-btn tip-right" onclick="openSettingsModal()" data-tip="系统设置" aria-label="系统设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
   </header>
 
   <!-- TAB 1: NOW PLAYING -->
@@ -2689,11 +2741,55 @@ function postThemeToHall() {
   var theme = document.documentElement.getAttribute('data-theme') || getSystemTheme();
   try { fr.contentWindow.postMessage({ type: 'rc-theme', theme: theme }, '*'); } catch (e) {}
 }
+function updateTopbarIconTips() {
+  var isEn = (typeof getUiLang === 'function') && (getUiLang() === 'en');
+  var tr = function(zh, en) { return isEn ? en : zh; };
+  if ($('btnIpadNext')) {
+    var nt = tr('下一首', 'Next Track');
+    $('btnIpadNext').setAttribute('data-tip', nt);
+    $('btnIpadNext').setAttribute('aria-label', nt);
+  }
+  if ($('btnWake')) {
+    var wt = wakeEnabled ? tr('屏幕常亮：已开启', 'Keep Awake: On') : tr('屏幕常亮', 'Keep Awake');
+    $('btnWake').setAttribute('data-tip', wt);
+    $('btnWake').setAttribute('aria-label', wt);
+  }
+  if ($('btnDim')) {
+    var lv = dimLevel % 3;
+    var dt = [tr('护眼降亮', 'Eye Care Dim'), tr('护眼：柔和', 'Dim: Soft'), tr('护眼：深夜', 'Dim: Night')][lv];
+    $('btnDim').setAttribute('data-tip', dt);
+    $('btnDim').setAttribute('aria-label', dt);
+  }
+  if ($('btnThemeToggle')) {
+    var curT = document.documentElement.getAttribute('data-theme') || getSystemTheme();
+    var isLight = (curT === 'light');
+    var tt = isLight ? tr('切换深色模式', 'Switch to Dark Mode') : tr('切换浅色模式', 'Switch to Light Mode');
+    $('btnThemeToggle').setAttribute('data-tip', tt);
+    $('btnThemeToggle').setAttribute('aria-label', tt);
+    $('btnThemeToggle').innerHTML = isLight
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.22" y1="4.22" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.78" y2="19.78"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.22" y1="19.78" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.78" y2="4.22"/></svg>';
+  }
+  var setBtn = $('btnOpenSettings') || $('btnTopSettings');
+  if (setBtn) {
+    var st = tr('系统设置', 'Settings');
+    setBtn.setAttribute('data-tip', st);
+    setBtn.setAttribute('aria-label', st);
+  }
+}
+function toggleDayNightTheme() {
+  var cur = document.documentElement.getAttribute('data-theme') || getSystemTheme();
+  var next = (cur === 'light') ? 'dark' : 'light';
+  setThemePref(next);
+  if ($('setLocalTheme')) $('setLocalTheme').value = next;
+  toast(next === 'dark' ? L('已切换深色模式', 'Switched to Dark Mode') : L('已切换浅色模式', 'Switched to Light Mode'));
+}
 function applySystemTheme(theme) {
   var resolved = (theme === 'light') ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', resolved);
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#f5f5f7' : '#0a0a0c');
+  updateTopbarIconTips();
   postThemeToHall();
 }
 function initSystemThemeWatcher() {
@@ -2736,23 +2832,21 @@ async function requestWakeLockInternal() {
 async function toggleWakeLock() {
   wakeEnabled = !wakeEnabled;
   if ($('btnWake')) $('btnWake').classList.toggle('on', wakeEnabled);
+  updateTopbarIconTips();
   if (wakeEnabled) {
     var ok = await requestWakeLockInternal();
-    toast(ok ? '☀️ 已开启屏幕常亮锁' : '☀️ 已开启常亮防烧屏（旧 iPad 请在系统设置→显示与亮度→自动锁定设为「永不」）');
+    toast(ok ? L('已开启屏幕常亮锁', 'Screen Wake Lock enabled') : L('已开启常亮提示（旧 iPad 请在系统设置→自动锁定设为「永不」）', 'Keep Awake on (disable Auto-Lock on legacy iPad)'));
   } else {
     if (wakeLockSentinel) { try { await wakeLockSentinel.release(); } catch (e) {} wakeLockSentinel = null; }
-    toast('已关闭屏幕常亮锁');
+    toast(L('已关闭屏幕常亮锁', 'Screen Wake Lock off'));
   }
 }
 function applyDim() {
   var ops = [0, 0.35, 0.62];
-  var labels = [L('🌙 护眼', '🌙 Dim'), L('🌙 柔和', '🌙 Soft'), L('🌙 深夜', '🌙 Night')];
   var lv = dimLevel % 3;
   if ($('dimOverlay')) $('dimOverlay').style.opacity = String(ops[lv]);
-  if ($('btnDim')) {
-    $('btnDim').classList.toggle('on', lv > 0);
-    $('btnDim').textContent = labels[lv];
-  }
+  if ($('btnDim')) $('btnDim').classList.toggle('on', lv > 0);
+  updateTopbarIconTips();
 }
 function cycleDim() {
   dimLevel = (dimLevel + 1) % 3;
@@ -5398,6 +5492,7 @@ function applyUiLanguage() {
   if ($('libQuery')) $('libQuery').placeholder = (lang === 'en') ? 'Search songs, albums, artists, composers...' : '歌曲、专辑、艺术家、作曲家（支持如：贝多芬第九、自新大陆）';
   updateWantlistBadges();
   updateMineSettingsSummary();
+  updateTopbarIconTips();
   if (state) renderState();
   if (_settingsPayload && $('settingsSheetBg') && $('settingsSheetBg').classList.contains('open')) {
     renderSettingsModal(_settingsPayload);
