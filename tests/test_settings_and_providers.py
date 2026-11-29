@@ -558,3 +558,92 @@ def test_wantlist_crud_dedup_in_library_and_auth(tmp_path: Path) -> None:
         assert r_del.status_code == 200
         assert len(r_del.json()["items"]) == 1
         assert r_del.json()["items"][0]["title"] == "Kind of Blue"
+
+
+def test_track_ai_brief_radio_parsing_and_caching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tok = "b" * 32
+    cfg = Config(
+        bind="127.0.0.1",
+        state_dir=tmp_path / "state_brief",
+        max_volume=80,
+        access_token=tok,
+    )
+    app = create_app(cfg, bridge=_FakeBridge())
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # Unauthenticated rejected
+        assert client.get("/api/track/ai_brief?title=Demo").status_code == 401
+
+        # AI disabled -> returns graceful ok=False reason=disabled + clean radio parsing
+        r_off = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Cinemix 电影原声配乐", "artist": "Craig Armstrong-Fanny and Troy-Far from the Madding Crowd"},
+            headers=headers,
+        )
+        assert r_off.status_code == 200
+        d_off = r_off.json()
+        assert d_off["ok"] is False and d_off["reason"] == "disabled"
+        assert d_off["is_radio"] is True
+        assert "Craig Armstrong" in d_off["subject"] and "Far from the Madding Crowd" in d_off["subject"]
+
+        # Enable Ollama local provider and mock ai_client.call_ai
+        r_en = client.patch(
+            "/api/settings",
+            headers=headers,
+            json={
+                "ai": {
+                    "enabled": True,
+                    "provider": "ollama",
+                    "base_url": "http://127.0.0.1:11434/v1",
+                    "model": "qwen2.5:7b",
+                }
+            },
+        )
+        assert r_en.status_code == 200
+
+        calls = {"n": 0}
+
+        def fake_call_ai(ai_cfg: dict[str, Any], prompt: str, **kwargs: Any) -> dict[str, Any]:
+            calls["n"] += 1
+            return {
+                "ok": True,
+                "source": "ai",
+                "model": ai_cfg.get("model", "qwen2.5:7b"),
+                "text": json.dumps(
+                    {
+                        "subject": "Craig Armstrong《Far from the Madding Crowd》原声",
+                        "headline": "2015年英伦田园弦乐配乐佳作",
+                        "story": "克雷格·阿姆斯特朗为托马斯·哈代同名电影谱写的管弦配乐，克制而饱含情感张力。",
+                        "listen_for": "留意中段弦乐与独奏钢琴交替推进的呼吸感。",
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+
+        import roon_companion.companion_features as cf_mod
+
+        monkeypatch.setattr(cf_mod, "call_ai", fake_call_ai)
+
+        r_ok = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Cinemix 电影原声配乐", "artist": "Craig Armstrong-Fanny and Troy-Far from the Madding Crowd"},
+            headers=headers,
+        )
+        assert r_ok.status_code == 200
+        d_ok = r_ok.json()
+        assert d_ok["ok"] is True
+        assert d_ok["cached"] is False
+        assert d_ok["model"] == "qwen2.5:7b"
+        assert "克雷格" in d_ok["story"]
+        assert calls["n"] == 1
+
+        # Second call hits cache without invoking AI again
+        r_cached = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Cinemix 电影原声配乐", "artist": "Craig Armstrong-Fanny and Troy-Far from the Madding Crowd"},
+            headers=headers,
+        )
+        assert r_cached.status_code == 200
+        assert r_cached.json()["cached"] is True
+        assert calls["n"] == 1

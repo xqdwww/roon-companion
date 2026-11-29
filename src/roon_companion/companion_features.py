@@ -163,7 +163,9 @@ class CompanionFeaturesEngine:
         self._cue_cache: dict[str, dict[str, Any]] = {}
         self._weekly_path = cfg.state_dir / "weekly_clues.json"
         self._trail_path = cfg.state_dir / "trail_cache.json"
+        self._brief_path = cfg.state_dir / "ai_brief_cache.json"
         self._trail_cache: dict[str, dict[str, Any]] = self._load_json(self._trail_path)
+        self._brief_cache: dict[str, dict[str, Any]] = self._load_json(self._brief_path)
         self._guides_cache: dict[str, Any] | None = None
         self._work_notes_cache: dict[str, Any] | None = None
         self._guides_loaded_at = 0.0
@@ -516,6 +518,235 @@ class CompanionFeaturesEngine:
             "booklets": booklets,
             "guide_note": None,
         }
+
+    @staticmethod
+    def _parse_subject_fields(title: str, artist: str, album: str) -> dict[str, Any]:
+        """Cleanly separate live radio station labels from real Artist / Track / Album."""
+        radio_re = re.compile(
+            r"(radio paradise|linn\s*(?:jazz|classical|radio)|^fip\b|jazz24|somafm|bbc radio|radio swiss|classic fm|venice classic|kexp|tsf jazz|cinemix|my live radio|local roon fm|电台|原声配乐|独立摇滚|flac\s*stream|\d+kbps)",
+            re.I,
+        )
+        raw_t = re.sub(
+            r"\s*[\(\[](?:flac|mp3|aac|320k|live radio|stream)[^\)\]]*[\)\]]",
+            "",
+            str(title or ""),
+            flags=re.I,
+        ).strip()
+        raw_a = re.sub(
+            r"\s*[\(\[](?:flac|mp3|aac|320k|live radio|stream)[^\)\]]*[\)\]]",
+            "",
+            str(artist or ""),
+            flags=re.I,
+        ).strip()
+        raw_al = str(album or "").strip()
+        t_is_st = bool(raw_t and radio_re.search(raw_t))
+        a_is_st = bool(raw_a and radio_re.search(raw_a))
+        al_is_st = bool(raw_al and radio_re.search(raw_al))
+        station = ""
+        if t_is_st:
+            station = raw_t
+            raw_t = ""
+        if a_is_st:
+            station = station or raw_a
+            raw_a = ""
+        if al_is_st:
+            station = station or raw_al
+            raw_al = ""
+
+        def _split_segs(s: str) -> list[str]:
+            segs = re.split(r"\s+[-–—]\s+", s)
+            if len(segs) < 2 and "-" in s:
+                segs = s.split("-")
+            return [x.strip() for x in segs if x.strip() and not radio_re.search(x.strip())]
+
+        if not raw_t and raw_a:
+            segs = _split_segs(raw_a)
+            if len(segs) >= 3:
+                raw_a, raw_t, raw_al = segs[0], segs[1], (raw_al or segs[2])
+            elif len(segs) == 2:
+                raw_a, raw_t = segs[0], segs[1]
+            elif segs:
+                raw_t, raw_a = segs[0], ""
+        elif raw_t and not raw_a:
+            segs = _split_segs(raw_t)
+            if len(segs) >= 3:
+                raw_a, raw_t, raw_al = segs[0], segs[1], (raw_al or segs[2])
+            elif len(segs) == 2:
+                raw_a, raw_t = segs[0], segs[1]
+
+        return {
+            "title": raw_t or str(title or "").strip(),
+            "artist": raw_a,
+            "album": raw_al,
+            "is_radio": bool(station or t_is_st or a_is_st or al_is_st),
+            "station_name": station,
+        }
+
+    def get_track_ai_brief(
+        self,
+        title: str,
+        artist: str = "",
+        album: str = "",
+        lang: str = "zh",
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Generate (and cache) a concise AI explainer for the currently playing album or live radio track."""
+        lang_clean = "en" if str(lang or "").strip().lower().startswith("en") else "zh"
+        parsed = self._parse_subject_fields(title, artist, album)
+        p_title = parsed["title"]
+        p_artist = parsed["artist"]
+        p_album = parsed["album"]
+        is_radio = bool(parsed["is_radio"])
+        station = parsed["station_name"]
+
+        if not p_title and not p_album:
+            return {"ok": False, "source": "local", "reason": "empty_metadata"}
+
+        specs = {} if is_radio else self.get_track_specs(p_title or title, p_artist or artist, p_album or album)
+        found_local = bool(specs.get("found_local"))
+        eff_artist = p_artist or (specs.get("artist") if found_local else "") or ""
+        eff_album = p_album or (specs.get("album") if found_local else "") or ""
+        eff_title = p_title or (specs.get("title") if found_local else "") or ""
+        if not found_local and not is_radio and not eff_album:
+            is_radio = True
+
+        cache_key = (
+            f"{lang_clean}|{norm_key(eff_album or eff_title)}|"
+            f"{norm_key(eff_artist)}|{'' if eff_album else norm_key(eff_title)}"
+        )
+        if not force:
+            cached = self._brief_cache.get(cache_key)
+            if cached and (time.time() - float(cached.get("ts") or 0)) < 7 * 86400:
+                out = dict(cached.get("data") or {})
+                out["cached"] = True
+                return out
+
+        ai_cfg = _resolve_ai_cfg(self.cfg, self.settings_mgr)
+        if not ai_cfg.get("enabled") or ai_cfg.get("provider") in ("", "none"):
+            return {
+                "ok": False,
+                "source": "local",
+                "model": "",
+                "fallback_from": "",
+                "cached": False,
+                "is_radio": is_radio,
+                "station_name": station,
+                "subject": f"{eff_artist} — {eff_album or eff_title}" if eff_artist else (eff_album or eff_title),
+                "headline": "",
+                "story": "",
+                "listen_for": "",
+                "reason": "disabled",
+                "message": "AI provider is not enabled",
+            }
+
+        facts_lines = []
+        if eff_album:
+            facts_lines.append(f"Album: {eff_album}")
+        if eff_title:
+            facts_lines.append(f"Track: {eff_title}")
+        if eff_artist:
+            facts_lines.append(f"Artist / Performer: {eff_artist}")
+        if found_local and specs.get("composer"):
+            facts_lines.append(f"Composer: {specs['composer']}")
+        if found_local and specs.get("year"):
+            facts_lines.append(f"Year (from local tag): {specs['year']}")
+        if found_local and specs.get("label"):
+            facts_lines.append(f"Label (from local tag): {specs['label']}")
+        if found_local and specs.get("genres"):
+            facts_lines.append(f"Genres: {', '.join(specs['genres'][:4])}")
+        if station:
+            facts_lines.append(f"Source: Live online radio ({station})")
+        elif not found_local:
+            facts_lines.append("Source: Online radio / streaming track (not in local library)")
+        else:
+            facts_lines.append("Source: User's local music library")
+        facts_block = "\n".join(facts_lines)
+
+        if lang_clean == "en":
+            prompt = (
+                "You are a concise, knowledgeable music editor and record curator. "
+                "Briefly explain what this album or radio track is so the listener immediately understands what they are hearing. "
+                "Do NOT fabricate release years, record labels, or performers if genuinely uncertain — be honest instead. "
+                "Output ONLY valid JSON with keys:\n"
+                '{"subject":"Canonical album or track title","headline":"One-line positioning (era/genre/significance, <=18 words)",'
+                '"story":"2-3 crisp sentences on what this album/piece is, its background and musical style (<=75 words)",'
+                '"listen_for":"1 short sentence on one concrete sonic or musical detail to listen for (<=28 words)"}\n\n'
+                f"{facts_block}"
+            )
+        else:
+            prompt = (
+                "你是资深唱片编辑与音乐导聆人。用户正在听歌（可能是本地专辑，也可能是网络电台随机播到的曲目），点开了信息按钮想知道「这张专辑/这首歌到底是什么」。"
+                "请用干练、有品位、无客套的中文介绍；若遇极冷门曲目不确定具体年份或厂牌，请诚实概括音乐气质，严禁胡编年份、厂牌或乐手。"
+                "只输出一个合法 JSON 对象：\n"
+                '{"subject":"规范专辑或曲目名（如：Miles Davis《Kind of Blue》）",'
+                '"headline":"一句话定位（年代/流派/代表意义，32字以内）",'
+                '"story":"2~3句讲清这张专辑或作品是什么、创作背景与风格魅力（140字以内）",'
+                '"listen_for":"1句具体聆听抓手：配器、声场、旋律或演奏亮点（55字以内）"}\n\n'
+                f"{facts_block}"
+            )
+
+        res = call_ai(
+            ai_cfg,
+            prompt,
+            max_tokens=560,
+            temperature=0.3,
+            timeout=max(15, int(ai_cfg.get("timeout_sec") or 15)),
+        )
+        if not res.get("ok") or not res.get("text"):
+            return {
+                "ok": False,
+                "source": "local",
+                "model": "",
+                "fallback_from": "",
+                "cached": False,
+                "is_radio": is_radio,
+                "station_name": station,
+                "subject": f"{eff_artist} — {eff_album or eff_title}" if eff_artist else (eff_album or eff_title),
+                "headline": "",
+                "story": "",
+                "listen_for": "",
+                "reason": str(res.get("error_code") or "ai_unavailable"),
+                "message": str(res.get("message") or ""),
+            }
+
+        raw_txt = str(res["text"]).strip()
+        obj = _extract_json_obj(raw_txt)
+        if obj and (obj.get("story") or obj.get("headline")):
+            subj = str(obj.get("subject") or "").strip() or (
+                f"{eff_artist} — {eff_album or eff_title}" if eff_artist else (eff_album or eff_title)
+            )
+            headline = str(obj.get("headline") or "").strip()[:140]
+            story = str(obj.get("story") or "").strip()[:480]
+            listen_for = str(obj.get("listen_for") or "").strip()[:220]
+        else:
+            cleaned = re.sub(r"```(?:json)?|```", "", raw_txt).strip()
+            lines = [ln.strip(" -•*") for ln in cleaned.splitlines() if ln.strip()]
+            subj = f"{eff_artist} — {eff_album or eff_title}" if eff_artist else (eff_album or eff_title)
+            headline = lines[0][:120] if lines else ""
+            story = " ".join(lines[1:])[:480] if len(lines) > 1 else cleaned[:480]
+            listen_for = ""
+
+        data = {
+            "ok": True,
+            "source": str(res.get("source") or "ai"),
+            "model": str(res.get("model") or ""),
+            "fallback_from": "",
+            "cached": False,
+            "is_radio": is_radio,
+            "station_name": station,
+            "subject": subj,
+            "headline": headline,
+            "story": story,
+            "listen_for": listen_for,
+            "reason": "",
+        }
+        with self._lock:
+            self._brief_cache[cache_key] = {"ts": time.time(), "data": data}
+            if len(self._brief_cache) > 300:
+                for old_k, _ in sorted(self._brief_cache.items(), key=lambda x: x[1].get("ts", 0))[:60]:
+                    self._brief_cache.pop(old_k, None)
+            self._save_json(self._brief_path, self._brief_cache)
+        return data
 
     def build_discovery_trail(
         self, title: str, artist: str = "", album: str = "", use_ai: bool = True

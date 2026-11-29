@@ -1645,6 +1645,19 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             None, features.get_track_specs, title, artist, album, zone_name
         )
 
+    @app.get("/api/track/ai_brief")
+    async def api_track_ai_brief(
+        title: str = "",
+        artist: str = "",
+        album: str = "",
+        lang: str = "zh",
+        force: int = 0,
+    ):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, features.get_track_ai_brief, title, artist, album, lang, bool(force)
+        )
+
     @app.get("/api/booklet/{token}")
     def api_booklet_file(token: str):
         res = features.resolve_booklet_file(token)

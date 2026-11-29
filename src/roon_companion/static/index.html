@@ -255,6 +255,37 @@ button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset
 .np-icon-btn.fav-on {
   background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.5); color: #ff5b52;
 }
+.np-icon-btn.want-on {
+  background: rgba(229, 190, 103, 0.18); border-color: rgba(229, 190, 103, 0.55); color: var(--gold);
+}
+.ai-brief-card {
+  padding: 12px 14px; border-radius: 13px; margin-bottom: 12px;
+  background: var(--gold-dim); border: 1px solid rgba(229,190,103,0.34);
+}
+.ai-brief-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+}
+.ai-brief-badge {
+  font-size: 11px; font-weight: 700; color: var(--gold); letter-spacing: 0.2px;
+}
+.ai-brief-subj {
+  font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 3px; line-height: 1.35;
+}
+.ai-brief-hl {
+  font-size: 12.5px; font-weight: 600; color: var(--gold); margin-bottom: 6px; line-height: 1.45;
+}
+.ai-brief-story {
+  font-size: 13px; color: var(--text); line-height: 1.62; opacity: 0.92;
+}
+.ai-brief-cue {
+  margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(229,190,103,0.28);
+  font-size: 12px; color: var(--muted); line-height: 1.5;
+}
+.ai-brief-acts {
+  display: flex; align-items: center; margin-top: 10px;
+}
+.ai-brief-acts > * { margin-right: 8px; }
+.ai-brief-acts > *:last-child { margin-right: 0; }
 .np-icon-btn svg { width: 18px; height: 18px; display: block; }
 /* Fixed-Height Quick DJ Trigger Bar + Spotlight Modal */
 .dj-bar-card {
@@ -1688,6 +1719,12 @@ html[data-theme="light"] .np-icon-btn {
 html[data-theme="light"] .np-icon-btn.fav-on {
   background: rgba(215,0,21,0.10); border-color: rgba(215,0,21,0.38); color: #d70015;
 }
+html[data-theme="light"] .np-icon-btn.want-on {
+  background: rgba(154,104,14,0.13); border-color: rgba(154,104,14,0.45); color: #9a680e;
+}
+html[data-theme="light"] .ai-brief-card {
+  background: rgba(154,104,14,0.08); border-color: rgba(154,104,14,0.28);
+}
 html[data-theme="light"] .spec-cell,
 html[data-theme="light"] .trail-step,
 html[data-theme="light"] .rp-box {
@@ -1754,10 +1791,13 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             <button id="btnFavNow" class="np-icon-btn" onclick="toggleNowFavorite()" title="Roon 红心收藏" aria-label="Roon 红心收藏">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
             </button>
+            <button id="btnWantNow" class="np-icon-btn" onclick="toggleNowWantlist()" title="加入跨设备待查书签（稍后试听）" aria-label="加入待查书签">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </button>
             <button id="btnSearchNeNow" class="np-icon-btn" onclick="searchNowPlayingOnNetease()" title="在线查找曲目与专辑" aria-label="在线查找曲目与专辑">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </button>
-            <button id="btnSpecsNow" class="np-icon-btn" onclick="openSpecsSheet('specs')" title="录音规格 · 随碟册 · 馆藏漫游" aria-label="录音规格与馆藏漫游">
+            <button id="btnSpecsNow" class="np-icon-btn" onclick="openSpecsSheet('specs')" title="AI 专辑/电台导读 · 录音规格 · 馆藏漫游" aria-label="AI 专辑导读与录音规格">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
             </button>
           </div>
@@ -2187,7 +2227,6 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
       <div id="neModalTitle" style="font-size:17px;font-weight:700">在线曲库查找</div>
       <div style="display:flex;align-items:center">
-        <button type="button" id="btnPinNowModal" class="btn sm" style="margin-right:6px;font-size:11.5px;padding:4px 9px" onclick="pinNowPlayingToWantlist()" title="跨设备保存当前曲目稍后再决定是否下载">📌 记下当前</button>
         <button type="button" class="btn sm" style="margin-right:6px;font-size:11.5px;padding:4px 9px" onclick="closeNeSearchSheet();openSettingsModal('music')">⚙ 换库</button>
         <button class="btn sm sheet-close-btn" onclick="closeNeSearchSheet()">✕</button>
       </div>
@@ -2215,7 +2254,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button class="btn sm sheet-close-btn" onclick="closeSpecsSheet()">✕</button>
     </div>
     <div class="seg" style="margin-bottom:10px">
-      <button id="spTabSpecs" class="active" onclick="setSpecsTab('specs')">录音规格 · 随碟册</button>
+      <button id="spTabSpecs" class="active" onclick="setSpecsTab('specs')">AI 解读 · 规格</button>
       <button id="spTabTrail" onclick="setSpecsTab('trail')">馆藏三步漫游</button>
     </div>
     <div id="specsSheetBody" class="sheet-tracks" style="max-height:64dvh"></div>
@@ -2911,7 +2950,10 @@ function renderState() {
     $('npAlbum').style.display = (np && np.album) ? '-webkit-box' : 'none';
   }
   if ($('npActions')) $('npActions').style.display = (np && np.title) ? 'flex' : 'none';
-  if (np && np.title) syncNowFavorite(np);
+  if (np && np.title) {
+    syncNowFavorite(np);
+    updateWantNowBtnUI();
+  }
 
   // Active Mode Badges
   const badges = [];
@@ -3146,6 +3188,101 @@ function updateWantlistBadges() {
   var n = _wantlistItems.length;
   if ($('neTabSaved')) $('neTabSaved').textContent = L('📌 待查 ', '📌 Saved ') + n;
   if ($('btnMineWantlist')) $('btnMineWantlist').textContent = L('📌 待查', '📌 Saved') + (n ? (' (' + n + ')') : '');
+  updateWantNowBtnUI();
+}
+function parseNowPlayingForWantlist(np) {
+  if (!np) return { kind: 'song', title: '', artist: '', album: '', isRadio: false };
+  var rawT = String(np.title || '').replace(/\s*[\(\[](?:flac|mp3|aac|320k|live radio|stream)[^\)\]]*[\)\]]/ig, '').trim();
+  var rawA = String(np.artist || '').replace(/\s*[\(\[](?:flac|mp3|aac|320k|live radio|stream)[^\)\]]*[\)\]]/ig, '').trim();
+  var rawAl = String(np.album || '').trim();
+  var tSt = _isRadioStationLabel(rawT);
+  var aSt = _isRadioStationLabel(rawA);
+  var alSt = _isRadioStationLabel(rawAl);
+  var isRadio = !!(tSt || aSt || alSt || !np.length);
+  if (tSt) rawT = '';
+  if (aSt) rawA = '';
+  if (alSt) rawAl = '';
+  var splitSegs = function(s) {
+    var segs = s.split(/\s+[-–—]\s+/);
+    if (segs.length < 2 && s.indexOf('-') > 0) segs = s.split('-');
+    return segs.map(function(x) { return x.trim(); }).filter(function(x) { return x && !_isRadioStationLabel(x); });
+  };
+  if (!rawT && rawA) {
+    var s1 = splitSegs(rawA);
+    if (s1.length >= 3) { rawA = s1[0]; rawT = s1[1]; rawAl = rawAl || s1[2]; }
+    else if (s1.length === 2) { rawA = s1[0]; rawT = s1[1]; }
+    else if (s1.length === 1) { rawT = s1[0]; rawA = ''; }
+  } else if (rawT && !rawA) {
+    var s2 = splitSegs(rawT);
+    if (s2.length >= 3) { rawA = s2[0]; rawT = s2[1]; rawAl = rawAl || s2[2]; }
+    else if (s2.length === 2) { rawA = s2[0]; rawT = s2[1]; }
+  }
+  var title = rawAl || rawT || String(np.title || '').trim();
+  return {
+    kind: rawAl ? 'album' : 'song',
+    title: title,
+    artist: rawA,
+    album: rawAl || rawT || '',
+    trackTitle: rawT,
+    isRadio: isRadio
+  };
+}
+function findNowPlayingWantItem(np) {
+  if (!np || !np.title) return null;
+  var p = parseNowPlayingForWantlist(np);
+  var tk = _normWantStr(p.album || p.title);
+  var ak = _normWantStr(p.artist);
+  if (!tk) return null;
+  for (var i = 0; i < _wantlistItems.length; i++) {
+    var w = _wantlistItems[i];
+    if (_normWantStr(w.album || w.title) === tk && (!ak || _normWantStr(w.artist) === ak)) return w;
+  }
+  return null;
+}
+function updateWantNowBtnUI() {
+  var btn = $('btnWantNow');
+  if (!btn) return;
+  var cur = getZone();
+  var np = cur && cur.now_playing;
+  var on = !!(np && findNowPlayingWantItem(np));
+  btn.classList.toggle('want-on', on);
+  btn.title = on ? L('已在待查清单（点此移出）', 'Saved in Wantlist (tap to remove)') : L('加入跨设备待查书签（稍后试听）', 'Save to cross-device Wantlist');
+  btn.setAttribute('aria-label', btn.title);
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+  var spBtn = $('btnSpecsWant');
+  if (spBtn) {
+    spBtn.classList.toggle('gold', on);
+    spBtn.textContent = on ? L('✓ 已在待查', '✓ Saved') : L('🔖 加入待查', '🔖 Save for Later');
+  }
+}
+async function toggleNowWantlist() {
+  var cur = getZone();
+  var np = cur && cur.now_playing;
+  if (!np || !np.title) return toast(L('当前没有正在播放的曲目', 'Nothing playing right now'));
+  var existing = findNowPlayingWantItem(np);
+  if (existing) {
+    try {
+      var r = await api('/api/wantlist/' + existing.id, null, 'DELETE');
+      _wantlistItems = (r && r.items) || [];
+      updateWantlistBadges();
+      if ($('neSearchSheetBg') && $('neSearchSheetBg').classList.contains('open')) renderNeModalResults();
+      toast(L('已从待查清单移出：《', 'Removed from Wantlist: ') + existing.title + L('》', ''));
+    } catch (e) {
+      toast(L('移出失败', 'Failed to remove'));
+    }
+    return;
+  }
+  var p = parseNowPlayingForWantlist(np);
+  await saveWantlistPayload({
+    kind: p.kind,
+    title: p.title,
+    artist: p.artist,
+    album: p.album,
+    provider: _neModalProvider || getActiveMusicProviderId(),
+    source_note: p.isRadio
+      ? (p.trackTitle && p.trackTitle !== p.title ? (L('电台随手记 · ', 'Radio · ') + p.trackTitle) : L('电台随手记', 'Pinned from Radio'))
+      : L('播放随手记', 'Pinned from Now Playing')
+  }, L('已加入待查清单：《', 'Saved to Wantlist: ') + p.title + L('》', ''));
 }
 async function loadWantlist() {
   try {
@@ -3385,7 +3522,7 @@ function renderNeModalResults() {
       }).join('');
     } else {
       html += '<div style="text-align:center;padding:24px 12px;color:var(--muted);font-size:13px">' +
-        L('待查清单为空。听电台时点右上角「📌 记下当前」，或在搜索结果点「📌」即可跨设备收藏稍后细听。', 'Your Wantlist is empty. Tap "📌 Save Current" while listening or "📌" on any search result.') +
+        L('待查清单为空。听电台时点播放器红心旁的书签按钮，或在搜索结果点「📌」即可跨设备收藏稍后细听。', 'Your Wantlist is empty. Tap the bookmark button next to Heart while listening, or "📌" on any search result.') +
       '</div>';
     }
     body.innerHTML = html;
@@ -3408,7 +3545,7 @@ function renderNeModalResults() {
           (s.duration_sec ? '<div class="ne-res-dur">' + fmtTime(s.duration_sec) + '</div>' : '') +
           '<div class="ne-res-acts">' +
             '<button class="btn sm' + (saved ? ' gold' : '') + '" style="min-height:32px;padding:0 8px;font-size:11.5px" onclick="event.stopPropagation(); saveNeSongWantIdx(' + i + ')" title="' + L('加入待查清单稍后再决定是否下载', 'Save to Wantlist') + '">' + (saved ? '✓' : '📌') + '</button>' +
-            (s.album_id ? '<button class="btn sm" style="min-height:32px;padding:0 9px;font-size:11.5px" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true, true)">' + L('预览专辑', 'Preview') + '</button>' : '') +
+            (s.album_id ? '<button class="btn sm" style="min-height:32px;padding:0 9px;font-size:11.5px" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true, true)">' + L('预览', 'Preview') + '</button>' : '') +
             (isMacNeApp && s.album_id ? '<button class="btn sm gold" style="min-height:32px;padding:0 9px;font-size:11.5px" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true, false, true)" title="确认要收：唤起网易云 App 一键下载整张专辑">↓ ' + L('下载', 'DL') + '</button>' : '') +
           '</div>' +
         '</div>';
@@ -3497,7 +3634,7 @@ async function runNeModalSearch() {
     }
     setNeModalTab(_neModalTab);
   } catch (e) {
-    if (st) st.textContent = L('搜索接口暂时不可用（可点右上角「📌 记下当前」先存待查）', 'Search temporarily unavailable — tap 📌 to save for later');
+    if (st) st.textContent = L('搜索接口暂时不可用（可点红心旁书签按钮先存待查）', 'Search temporarily unavailable — tap the Bookmark button next to Heart to save for later');
     body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font-size:13px">' + L('网络请求失败，请点击重试', 'Network error, please retry') + '</div>';
   }
 }
@@ -5205,7 +5342,7 @@ var _I18N_TEXT_MAP = {
   '保存设置': 'Save Settings',
   '查找': 'Search',
   '⚙ 换库': '⚙ Library',
-  '📌 记下当前': '📌 Save Current',
+  'AI 解读 · 规格': 'AI Guide & Specs',
   '录音规格 · 随碟册': 'Specs & Booklets',
   '馆藏三步漫游': '3-Step Trail',
   '在线电台': 'Live Hi-Fi Radio',
@@ -5563,9 +5700,11 @@ async function resetRuntimeSettings() {
   }
 }
 
-/* --- B4 + A4: Recording Specs, Local Booklets & 3-Step Discovery Trail Sheet --- */
+/* --- B4 + A4 + AI Track/Album/Radio Explainer Sheet --- */
 var _specsTab = 'specs';
 var _specsCache = null;
+var _briefCache = null;
+var _briefLoading = false;
 var _trailCache = null;
 var _specsTrackSig = '';
 var _trailSteps = [];
@@ -5575,15 +5714,18 @@ function closeSpecsSheet() {
 function openSpecsSheet(tab) {
   var cur = getZone();
   var np = cur && cur.now_playing;
-  if (!np || !np.title) return toast('当前暂无正在播放的曲目');
+  if (!np || !np.title) return toast(L('当前暂无正在播放的曲目', 'Nothing playing right now'));
   _specsTab = tab || 'specs';
-  var sig = (np.title || '') + '|' + (np.artist || '') + '|' + (np.album || '');
+  var sig = (np.title || '') + '|' + (np.artist || '') + '|' + (np.album || '') + '|' + getUiLang();
   if (sig !== _specsTrackSig) {
     _specsTrackSig = sig;
     _specsCache = null;
+    _briefCache = null;
+    _briefLoading = false;
     _trailCache = null;
   }
-  if ($('specsSheetTitle')) $('specsSheetTitle').textContent = np.title;
+  var parsed = parseNowPlayingForWantlist(np);
+  if ($('specsSheetTitle')) $('specsSheetTitle').textContent = parsed.album || parsed.title || np.title;
   if ($('specsSheetBg')) $('specsSheetBg').classList.add('open');
   setSpecsTab(_specsTab);
 }
@@ -5594,21 +5736,117 @@ function setSpecsTab(tab) {
   if (_specsTab === 'specs') loadSpecsSheetData();
   else loadTrailSheetData();
 }
+function renderTrackAiBriefBox() {
+  var slot = $('specsAiSlot');
+  if (!slot) return;
+  var cur = getZone();
+  var np = cur && cur.now_playing;
+  var savedNow = !!(np && findNowPlayingWantItem(np));
+  var quickRow = '<div class="ai-brief-acts">' +
+    '<button type="button" id="btnSpecsWant" class="btn sm' + (savedNow ? ' gold' : '') + '" style="min-height:32px;padding:0 11px;font-size:12px" onclick="toggleNowWantlist()">' + (savedNow ? L('✓ 已在待查', '✓ Saved') : L('🔖 加入待查', '🔖 Save for Later')) + '</button>' +
+    '<button type="button" class="btn sm" style="min-height:32px;padding:0 11px;font-size:12px" onclick="closeSpecsSheet();searchNowPlayingOnNetease()">' + L('🔍 在线查找', '🔍 Search Online') + '</button>' +
+  '</div>';
+
+  if (_briefLoading) {
+    slot.innerHTML =
+      '<div class="ai-brief-card">' +
+        '<div class="ai-brief-head"><span class="ai-brief-badge">✨ ' + L('AI 唱片解读', 'AI Album & Track Guide') + '</span></div>' +
+        '<div style="font-size:12.5px;color:var(--muted);padding:4px 0">' + L('正在解读这张专辑 / 电台曲目...', 'Reading this album / radio track...') + '</div>' +
+        quickRow +
+      '</div>';
+    return;
+  }
+  var b = _briefCache;
+  if (!b) {
+    slot.innerHTML = '';
+    return;
+  }
+  if (!b.ok || (!b.story && !b.headline)) {
+    var msg = (b.reason === 'disabled')
+      ? L('AI 解读未开启，可在「⚙ 设置 → AI 接口」启用后自动解读本地与电台曲目。', 'AI Guide is disabled. Enable an AI provider in Settings to explain albums and radio tracks.')
+      : L('AI 暂时未能返回解读，可点右侧重试。', 'AI guide temporarily unavailable — tap Retry.');
+    slot.innerHTML =
+      '<div class="ai-brief-card">' +
+        '<div class="ai-brief-head">' +
+          '<span class="ai-brief-badge">✨ ' + L('AI 唱片解读', 'AI Guide') + '</span>' +
+          '<button type="button" class="btn sm" style="padding:2px 8px;font-size:11px;min-height:26px" onclick="loadTrackAiBrief(true)">↻ ' + L('重试', 'Retry') + '</button>' +
+        '</div>' +
+        '<div style="font-size:12.5px;color:var(--muted);line-height:1.5">' + esc(msg) + '</div>' +
+        quickRow +
+      '</div>';
+    return;
+  }
+  var modelTag = b.model ? (' · ' + b.model) : '';
+  var srcLabel = (b.is_radio ? L('✨ 电台曲目 AI 解读', '✨ AI Radio Track Guide') : L('✨ AI 专辑解读', '✨ AI Album Guide')) + modelTag;
+  slot.innerHTML =
+    '<div class="ai-brief-card">' +
+      '<div class="ai-brief-head">' +
+        '<span class="ai-brief-badge">' + esc(srcLabel) + '</span>' +
+        '<button type="button" class="btn sm" style="padding:2px 8px;font-size:11px;min-height:26px" onclick="loadTrackAiBrief(true)" title="' + L('重新生成解读', 'Regenerate') + '">↻</button>' +
+      '</div>' +
+      (b.subject ? '<div class="ai-brief-subj">' + esc(b.subject) + '</div>' : '') +
+      (b.headline ? '<div class="ai-brief-hl">' + esc(b.headline) + '</div>' : '') +
+      (b.story ? '<div class="ai-brief-story">' + esc(b.story) + '</div>' : '') +
+      (b.listen_for ? '<div class="ai-brief-cue"><strong style="color:var(--text)">' + L('听什么：', 'Listen for: ') + '</strong>' + esc(b.listen_for) + '</div>' : '') +
+      quickRow +
+    '</div>';
+}
+async function loadTrackAiBrief(force) {
+  var cur = getZone();
+  var np = cur && cur.now_playing;
+  if (!np || !np.title) return;
+  if (!force && _briefCache && _briefCache.ok) {
+    renderTrackAiBriefBox();
+    return;
+  }
+  var reqSig = _specsTrackSig;
+  _briefLoading = true;
+  renderTrackAiBriefBox();
+  try {
+    var qs = '?title=' + encodeURIComponent(np.title || '') +
+      '&artist=' + encodeURIComponent(np.artist || '') +
+      '&album=' + encodeURIComponent(np.album || '') +
+      '&lang=' + encodeURIComponent(getUiLang()) +
+      (force ? '&force=1' : '');
+    var res = await api('/api/track/ai_brief' + qs);
+    if (_specsTrackSig !== reqSig) return;
+    _briefCache = res;
+  } catch (e) {
+    if (_specsTrackSig !== reqSig) return;
+    _briefCache = { ok: false, reason: 'error' };
+  } finally {
+    if (_specsTrackSig === reqSig) {
+      _briefLoading = false;
+      if (_specsTab === 'specs') renderTrackAiBriefBox();
+    }
+  }
+}
 async function loadSpecsSheetData() {
   var body = $('specsSheetBody');
   if (!body) return;
-  if (_specsCache) { renderSpecsSheetBody(_specsCache); return; }
+  if (_specsCache) {
+    renderSpecsSheetBody(_specsCache);
+    loadTrackAiBrief(false);
+    return;
+  }
   var cur = getZone();
   var np = cur && cur.now_playing;
   if (!np) return;
-  body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px">正在读取本地无损文件规格与随碟册...</div>';
+  body.innerHTML = '<div id="specsAiSlot"></div><div style="text-align:center;padding:18px;color:var(--muted);font-size:13px">' + L('正在读取录音规格与随碟册...', 'Loading audio specs & booklets...') + '</div>';
+  loadTrackAiBrief(false);
   try {
     var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '') + '&zone_name=' + encodeURIComponent(cur.name || '');
     var d = await api('/api/track/specs' + qs);
     _specsCache = d;
-    if (_specsTab === 'specs') renderSpecsSheetBody(d);
+    if (_specsTab === 'specs') {
+      renderSpecsSheetBody(d);
+      renderTrackAiBriefBox();
+    }
   } catch (e) {
-    body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted)">暂无法读取规格信息</div>';
+    if (_specsTab === 'specs') {
+      body.innerHTML = '<div id="specsAiSlot"></div><div style="text-align:center;padding:16px;color:var(--muted)">' + L('暂无法读取本地规格信息', 'Could not read local specs') + '</div>';
+      renderTrackAiBriefBox();
+    }
   }
 }
 function renderSpecsSheetBody(d) {
@@ -5616,41 +5854,42 @@ function renderSpecsSheetBody(d) {
   if (!body || !d) return;
   var fs = d.file_specs || null;
   var cells = [];
-  if (d.partition) cells.push(['来源分区', d.partition]);
-  if (fs && fs.spec_badge) cells.push(['源文件规格', fs.spec_badge]);
-  if (fs && fs.bitrate_kbps) cells.push(['码率 / 体积', fs.bitrate_kbps + ' kbps' + (fs.size_mb ? ' · ' + fs.size_mb + ' MB' : '')]);
-  if (fs && (fs.disc || fs.track_no)) cells.push(['碟号 / 轨号', (fs.disc ? 'Disc ' + fs.disc + ' · ' : '') + (fs.track_no ? 'Track ' + fs.track_no : '')]);
-  if (d.year) cells.push(['发行年份', d.year]);
-  if (d.composer) cells.push(['作曲家', d.composer]);
-  if (d.label) cells.push(['厂牌 / 发行', d.label]);
-  if (d.genres && d.genres.length) cells.push(['标准流派', d.genres.join(' · ')]);
+  if (d.partition) cells.push([L('来源分区', 'Library Folder'), d.partition]);
+  if (fs && fs.spec_badge) cells.push([L('源文件规格', 'Source Format'), fs.spec_badge]);
+  if (fs && fs.bitrate_kbps) cells.push([L('码率 / 体积', 'Bitrate / Size'), fs.bitrate_kbps + ' kbps' + (fs.size_mb ? ' · ' + fs.size_mb + ' MB' : '')]);
+  if (fs && (fs.disc || fs.track_no)) cells.push([L('碟号 / 轨号', 'Disc / Track'), (fs.disc ? 'Disc ' + fs.disc + ' · ' : '') + (fs.track_no ? 'Track ' + fs.track_no : '')]);
+  if (d.year) cells.push([L('发行年份', 'Year'), d.year]);
+  if (d.composer) cells.push([L('作曲家', 'Composer'), d.composer]);
+  if (d.label) cells.push([L('厂牌 / 发行', 'Label'), d.label]);
+  if (d.genres && d.genres.length) cells.push([L('标准流派', 'Genres'), d.genres.join(' · ')]);
 
   var gridHtml = cells.length
     ? '<div class="spec-grid">' + cells.map(function(c) {
         return '<div class="spec-cell"><div class="spec-k">' + esc(c[0]) + '</div><div class="spec-v">' + esc(c[1]) + '</div></div>';
       }).join('') + '</div>'
-    : '<div style="font-size:12.5px;color:var(--muted);padding:8px 2px">当前曲目可能来自在线电台或未命中本地曲库索引，仅显示实时元数据。</div>';
+    : '';
 
   var outHtml = d.output_info
     ? '<div style="margin-top:10px;padding:9px 11px;border-radius:11px;background:rgba(255,255,255,0.035);border:1px solid var(--border);font-size:11.5px;color:var(--muted);line-height:1.5">' +
-      '<strong style="color:var(--text)">Roon 输出区域：</strong>' + esc(d.output_info.zone_name) + (d.output_info.outputs && d.output_info.outputs.length ? '（' + esc(d.output_info.outputs.join(' + ')) + '）' : '') +
+      '<strong style="color:var(--text)">' + L('Roon 输出区域：', 'Roon Output Zone: ') + '</strong>' + esc(d.output_info.zone_name) + (d.output_info.outputs && d.output_info.outputs.length ? '（' + esc(d.output_info.outputs.join(' + ')) + '）' : '') +
       '<div style="margin-top:2px">' + esc(d.output_info.note || '') + '</div></div>'
     : '';
 
   var bkHtml = (d.booklets && d.booklets.length)
-    ? '<div style="margin-top:12px"><div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:4px">本地随碟册与扫描内页</div>' +
+    ? '<div style="margin-top:12px"><div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:4px">' + L('本地随碟册与扫描内页', 'Local Booklets & Liner Scans') + '</div>' +
       d.booklets.map(function(b) {
         return '<a class="booklet-pill" href="' + esc(b.url) + '" target="_blank" rel="noopener">📄 ' + esc(b.kind) + ' · ' + esc(b.name) + '</a>';
       }).join('') + '</div>'
     : '';
 
   var gdHtml = (d.guide_note && d.guide_note.text)
-    ? '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--gold-dim);border:1px solid rgba(229,190,103,0.3);font-size:12.5px;line-height:1.6">' +
-      '<div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:3px">' + esc(d.guide_note.source_label || '馆藏导读') + '</div>' +
+    ? '<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid var(--border);font-size:12.5px;line-height:1.6">' +
+      '<div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:3px">' + esc(d.guide_note.source_label || L('馆藏导读', 'Curated Note')) + '</div>' +
       '<div>' + esc(d.guide_note.text) + '</div></div>'
     : '';
 
-  body.innerHTML = gridHtml + bkHtml + gdHtml + outHtml;
+  body.innerHTML = '<div id="specsAiSlot"></div>' + gridHtml + bkHtml + gdHtml + outHtml;
+  renderTrackAiBriefBox();
 }
 async function loadTrailSheetData() {
   var body = $('specsSheetBody');
