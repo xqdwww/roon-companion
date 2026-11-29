@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import mutagen
@@ -34,6 +35,26 @@ def norm_key(s: str) -> str:
     s = "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
     s = re.sub(r"\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】", "", s)
     return re.sub(r"[\W_]+", "", s)
+
+
+def strip_track_prefix(title: str) -> str:
+    """Strip Roon browse track-number prefix ('1. ', '1-2 ', '2-04. ') without mangling numeric titles ('21 Guns')."""
+    s = str(title or "").strip()
+    cleaned = re.sub(r"^\s*(?:\d{1,2}\s*-\s*\d{1,3}\.?|\d{1,3}\.)\s+", "", s).strip()
+    return cleaned or s
+
+
+def fmt_track_duration(sec) -> str:
+    """Format duration in seconds as M:SS or H:MM:SS; returns '' when unknown."""
+    try:
+        n = int(round(float(sec or 0)))
+    except Exception:
+        return ""
+    if n <= 0:
+        return ""
+    h, rem = divmod(n, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 def _split_inline_bilingual(text: str):
     """Split 'Foreign lyric（中文翻译）' into (orig, trans) when prefix is foreign and suffix is Chinese."""
@@ -209,7 +230,8 @@ class CompanionDB:
                     artist TEXT,
                     album TEXT,
                     genre TEXT,
-                    path TEXT UNIQUE
+                    path TEXT UNIQUE,
+                    duration_sec INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_norm_title ON tracks_index(norm_title);
                 CREATE INDEX IF NOT EXISTS idx_norm_album ON tracks_index(norm_album);
@@ -318,6 +340,9 @@ class CompanionDB:
                         "INSERT INTO filter_bookmarks(name, criteria_json, created_at) VALUES(?,?,?)",
                         (nm, json.dumps(crit, ensure_ascii=False), now_ts),
                     )
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(tracks_index)").fetchall()}
+            if "duration_sec" not in cols:
+                c.execute("ALTER TABLE tracks_index ADD COLUMN duration_sec INTEGER DEFAULT 0")
             row = c.execute("SELECT COUNT(*) AS n FROM tracks_index").fetchone()
             self.indexed_count = row["n"] if row else 0
 
@@ -404,6 +429,245 @@ class CompanionDB:
                     (int(limit),),
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def _load_fav_key_set(self) -> set[str]:
+        with self._lock, closing(self._conn()) as c:
+            return {r["fav_key"] for r in c.execute("SELECT fav_key FROM favorites").fetchall()}
+
+    def _is_fav_in_set(
+        self,
+        fav_keys: set[str],
+        clean_title: str,
+        artist: str = "",
+        album: str = "",
+        album_artist: str = "",
+        raw_title: str = "",
+    ) -> bool:
+        if not fav_keys:
+            return False
+        candidates = []
+        for t in (clean_title, raw_title):
+            if not norm_key(t):
+                continue
+            for ar in (artist, album_artist):
+                candidates.append(self._fav_key(t, ar, album))
+                candidates.append(self._legacy_fav_key(t, ar))
+            if not artist and not album_artist:
+                candidates.append(self._fav_key(t, "", album))
+                candidates.append(self._legacy_fav_key(t, ""))
+        return any(k in fav_keys for k in candidates)
+
+    def enrich_album_tracks(self, album: str, tracks: list[dict], album_artist: str = "") -> dict:
+        """Attach clean_title, cached/probed duration, and Companion favorite state to album track rows."""
+        raw_list = list(tracks or [])
+        nal = norm_key(album)
+        fav_keys = self._load_fav_key_set()
+        idx_rows = []
+        hist_dur: dict[str, int] = {}
+
+        with self._lock, closing(self._conn()) as c:
+            if nal:
+                idx_rows = [
+                    dict(r)
+                    for r in c.execute(
+                        """SELECT id, norm_title, norm_artist, norm_album, title, artist, album, path,
+                                  COALESCE(duration_sec, 0) AS duration_sec
+                           FROM tracks_index WHERE norm_album=? LIMIT 200""",
+                        (nal,),
+                    ).fetchall()
+                ]
+                if not idx_rows and len(nal) >= 2:
+                    idx_rows = [
+                        dict(r)
+                        for r in c.execute(
+                            """SELECT id, norm_title, norm_artist, norm_album, title, artist, album, path,
+                                      COALESCE(duration_sec, 0) AS duration_sec
+                               FROM tracks_index WHERE norm_album LIKE ? LIMIT 200""",
+                            (f"%{nal}%",),
+                        ).fetchall()
+                    ]
+            if not idx_rows and raw_list:
+                nts = [norm_key(strip_track_prefix(t.get("title") or "")) for t in raw_list]
+                nts = [x for x in dict.fromkeys(nts) if x][:80]
+                if nts:
+                    ph = ",".join("?" for _ in nts)
+                    idx_rows = [
+                        dict(r)
+                        for r in c.execute(
+                            f"""SELECT id, norm_title, norm_artist, norm_album, title, artist, album, path,
+                                       COALESCE(duration_sec, 0) AS duration_sec
+                                FROM tracks_index WHERE norm_title IN ({ph}) LIMIT 200""",
+                            tuple(nts),
+                        ).fetchall()
+                    ]
+            if album:
+                for hr in c.execute(
+                    "SELECT title, duration FROM play_history WHERE duration > 0 AND album = ? ORDER BY id DESC LIMIT 120",
+                    (album,),
+                ).fetchall():
+                    hnt = norm_key(strip_track_prefix(hr["title"] or ""))
+                    if hnt and hnt not in hist_dur:
+                        hist_dur[hnt] = int(hr["duration"] or 0)
+
+        def _extract_track_no(s: str) -> str:
+            m = re.match(r"^\s*(?:(\d{1,2})\s*-\s*)?(\d{1,3})\.?\s+", str(s or ""))
+            if not m:
+                return ""
+            return f"{int(m.group(1))}-{int(m.group(2))}" if m.group(1) else str(int(m.group(2)))
+
+        def _file_track_no(fp: str) -> str:
+            base = os.path.basename(fp or "")
+            m = re.match(r"^\s*(?:(\d{1,2})\s*[-–.]\s*)?(\d{1,3})(?:\s*[-–.\s])", base)
+            if not m:
+                return ""
+            return f"{int(m.group(1))}-{int(m.group(2))}" if m.group(1) else str(int(m.group(2)))
+
+        matched_rows: list[dict | None] = []
+        to_probe: dict[int, str] = {}
+        na_alb = norm_key(album_artist)
+
+        for t in raw_list:
+            raw_title = str(t.get("title") or "").strip()
+            clean_title = strip_track_prefix(raw_title)
+            nt = norm_key(clean_title)
+            sub = str(t.get("subtitle") or "").strip()
+            na = norm_key(sub) or na_alb
+            tno = _extract_track_no(raw_title)
+
+            best = None
+            best_sc = -1
+            for r in idx_rows:
+                sc = 0
+                rnt = r.get("norm_title") or ""
+                rna = r.get("norm_artist") or ""
+                rnal = r.get("norm_album") or ""
+                if nt and rnt == nt:
+                    sc += 50
+                elif nt and len(nt) >= 2 and (nt in rnt or rnt in nt):
+                    sc += 24
+                if nal and rnal == nal:
+                    sc += 25
+                elif nal and len(nal) >= 2 and (nal in rnal or rnal in nal):
+                    sc += 12
+                if na and rna and (na == rna or na in rna or rna in na):
+                    sc += 14
+                if tno and rnal and (rnal == nal or (nal and nal in rnal)) and _file_track_no(r.get("path") or "") == tno:
+                    sc += 18
+                if sc > best_sc:
+                    best_sc = sc
+                    best = r
+            if best is not None and best_sc < 24:
+                best = None
+            matched_rows.append(best)
+            if best is not None and int(best.get("duration_sec") or 0) <= 0:
+                fp = best.get("path") or ""
+                if fp and len(to_probe) < 60 and os.path.isfile(fp):
+                    to_probe[int(best["id"])] = fp
+
+        probed_durs: dict[int, int] = {}
+        if to_probe:
+            def _probe_one(item):
+                rid, fp = item
+                try:
+                    mf = mutagen.File(fp)
+                    sec = int(round(float(getattr(getattr(mf, "info", None), "length", 0) or 0)))
+                    return rid, max(0, sec)
+                except Exception:
+                    return rid, 0
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for rid, sec in pool.map(_probe_one, to_probe.items()):
+                    if sec > 0:
+                        probed_durs[rid] = sec
+
+            if probed_durs:
+                try:
+                    with self._lock, closing(self._conn()) as c:
+                        with c:
+                            c.executemany(
+                                "UPDATE tracks_index SET duration_sec=? WHERE id=?",
+                                [(sec, rid) for rid, sec in probed_durs.items()],
+                            )
+                except Exception:
+                    pass
+
+        enriched = []
+        total_sec = 0
+        for t, row in zip(raw_list, matched_rows):
+            raw_title = str(t.get("title") or "").strip()
+            clean_title = strip_track_prefix(raw_title)
+            sub = str(t.get("subtitle") or "").strip()
+            track_artist = sub or (row.get("artist") if row else "") or album_artist or ""
+            dur_sec = 0
+            if row is not None:
+                dur_sec = int(row.get("duration_sec") or 0) or probed_durs.get(int(row["id"]), 0)
+            if dur_sec <= 0:
+                dur_sec = hist_dur.get(norm_key(clean_title), 0)
+            if dur_sec > 0:
+                total_sec += dur_sec
+            is_fav = self._is_fav_in_set(
+                fav_keys,
+                clean_title=clean_title,
+                artist=track_artist,
+                album=album,
+                album_artist=album_artist,
+                raw_title=raw_title,
+            )
+            enriched.append({
+                "title": raw_title,
+                "clean_title": clean_title,
+                "subtitle": sub,
+                "artist": track_artist,
+                "duration_sec": dur_sec,
+                "duration_text": fmt_track_duration(dur_sec),
+                "favorited": is_fav,
+            })
+
+        return {
+            "album": album,
+            "track_count": len(enriched),
+            "total_duration_sec": total_sec,
+            "total_duration_text": fmt_track_duration(total_sec),
+            "tracks": enriched,
+        }
+
+    def attach_tracks_meta(self, tracks: list[dict]) -> list[dict]:
+        """Fast SQLite-only enrichment for search result single tracks (favorited + cached duration)."""
+        if not tracks:
+            return tracks
+        fav_keys = self._load_fav_key_set()
+        nts = [norm_key(strip_track_prefix(t.get("title") or "")) for t in tracks]
+        nts = [x for x in dict.fromkeys(nts) if x][:80]
+        dur_map: dict[tuple[str, str], int] = {}
+        dur_title_map: dict[str, int] = {}
+        if nts:
+            ph = ",".join("?" for _ in nts)
+            with self._lock, closing(self._conn()) as c:
+                for r in c.execute(
+                    f"""SELECT norm_title, norm_album, COALESCE(duration_sec, 0) AS duration_sec
+                        FROM tracks_index WHERE norm_title IN ({ph}) AND duration_sec > 0 LIMIT 200""",
+                    tuple(nts),
+                ).fetchall():
+                    d = int(r["duration_sec"] or 0)
+                    if d > 0:
+                        dur_map[(r["norm_title"], r["norm_album"])] = d
+                        dur_title_map.setdefault(r["norm_title"], d)
+        for t in tracks:
+            raw_title = str(t.get("title") or "").strip()
+            clean_title = strip_track_prefix(raw_title)
+            nt = norm_key(clean_title)
+            nal = norm_key(t.get("album") or "")
+            dur_sec = int(t.get("duration_sec") or 0) or dur_map.get((nt, nal), 0) or dur_title_map.get(nt, 0)
+            t["duration_sec"] = dur_sec
+            t["duration_text"] = fmt_track_duration(dur_sec)
+            t["favorited"] = self._is_fav_in_set(
+                fav_keys,
+                clean_title=clean_title,
+                artist=t.get("artist") or "",
+                album=t.get("album") or "",
+                raw_title=raw_title,
+            )
+        return tracks
 
     # --- Play History ---
     def record_play(self, zone: str, title: str, artist: str, album: str, duration: int, image_key: str):
@@ -796,7 +1060,6 @@ class CompanionDB:
                 (f"%{nq}%", f"%{nq}%", f"%{nq}%", limit),
             ).fetchall()
             return [dict(r) for r in rows]
-
     def search_indexed_tracks_ranked(self, terms: list, limit: int = 50):
         """Tiered omnibox track search across all indexed NAS tracks: exact -> prefix -> substring,
         ensuring exact matches are NEVER dropped before ranking."""
@@ -973,7 +1236,6 @@ class CompanionDB:
                 (max(1, min(int(limit or 40), 200)),),
             ).fetchall()
             return [dict(r) for r in rows]
-
     def get_bookmark(self, bm_id: int):
         with self._lock, closing(self._conn()) as c:
             row = c.execute("SELECT * FROM bookmarks WHERE id=?", (int(bm_id),)).fetchone()
@@ -1086,7 +1348,6 @@ class CompanionDB:
                 (max(1, min(int(limit or 200), 500)),),
             ).fetchall()
             return [dict(r) for r in rows]
-
     @staticmethod
     def _safe_http_url(raw: str) -> str:
         s = str(raw or "").strip()[:500]

@@ -1132,6 +1132,34 @@ pre.yaml {
 }
 .tr-row > * + * { margin-left: 10px; }
 .tr-row:active { background: rgba(255,255,255,0.07); }
+.sh-meta {
+  font-size: 12px; color: var(--muted); margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.tr-no {
+  width: 24px; text-align: right; font-size: 12px; color: var(--muted);
+  flex-shrink: 0; font-variant-numeric: tabular-nums;
+}
+.tr-fav-btn {
+  position: relative; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: 50%;
+  border: none; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; padding: 0;
+  transition: color 0.16s, background 0.16s, transform 0.12s;
+}
+.tr-fav-btn::after {
+  content: ""; position: absolute; top: -5px; right: -5px; bottom: -5px; left: -5px;
+}
+.tr-fav-btn:hover { background: rgba(255,255,255,0.07); color: var(--text); }
+.tr-fav-btn:active { transform: scale(0.88); }
+.tr-fav-btn.fav-on { color: #ff453a; }
+.tr-fav-btn.fav-on:hover { background: rgba(255,69,58,0.12); color: #ff5b52; }
+.tr-fav-btn svg { width: 17px; height: 17px; display: block; pointer-events: none; }
+.tr-dur {
+  font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+  min-width: 38px; text-align: right; flex-shrink: 0;
+}
 
 /* Daily Album Editorial Feature ("今日一碟") */
 .daily-card {
@@ -1798,6 +1826,10 @@ html[data-theme="light"] .ne-prov-pill.active {
   background: rgba(154,104,14,0.14); border-color: rgba(154,104,14,0.42); color: #8c5c0c;
 }
 html[data-theme="light"] .tr-row { border-bottom-color: rgba(0,0,0,0.06); }
+html[data-theme="light"] .tr-row:active { background: rgba(0,0,0,0.035); }
+html[data-theme="light"] .tr-fav-btn:hover { background: rgba(0,0,0,0.05); color: var(--text); }
+html[data-theme="light"] .tr-fav-btn.fav-on { color: #ff3b30; }
+html[data-theme="light"] .tr-fav-btn.fav-on:hover { background: rgba(255,59,48,0.10); color: #d70015; }
 html[data-theme="light"] .switch { background: rgba(0,0,0,0.18); }
 html[data-theme="light"] .switch.on { background: var(--gold); }
 html[data-theme="light"] #toast {
@@ -2299,6 +2331,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <div style="flex:1;min-width:0">
         <div id="shTitle" style="font-size:17px;font-weight:800;line-height:1.25"></div>
         <div id="shArtist" style="font-size:13px;color:var(--gold);margin-top:3px"></div>
+        <div id="shMeta" class="sh-meta"></div>
       </div>
       <button class="btn sm sheet-close-btn" onclick="closeSheet()">✕</button>
     </div>
@@ -2721,6 +2754,8 @@ let _drillAlbums = [];
 let _quickChipTerms = [];
 let genresList = [];
 let sheetAlbumTitle = '';
+let sheetAlbumArtist = '';
+let sheetAlbumImageKey = '';
 let selectedAlarmDays = [0,1,2,3,4];
 let dailyData = null;
 let dailyHistory = [];
@@ -4711,6 +4746,10 @@ function renderOmniResults() {
             <div class="omni-t">${esc(t.title)}</div>
             <div class="omni-s">${esc([t.artist, t.album].filter(Boolean).join(' · '))}</div>
           </div>
+          <button type="button" class="tr-fav-btn ${t.favorited ? 'fav-on' : ''}" id="omniFav_${i}" style="margin-left:6px" onclick="event.stopPropagation(); toggleOmniTrackFav(${i})" title="${t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite')}" aria-label="${L('红心收藏', 'Favorite')}">
+            <svg viewBox="0 0 24 24" fill="${t.favorited ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          </button>
+          ${t.duration_text ? `<span class="tr-dur" style="margin-left:4px">${esc(t.duration_text)}</span>` : ''}
           <button class="btn sm omni-act" onclick="event.stopPropagation(); playOmniTrackIdx(${i}, 'Add Next')">+插播</button>
         </div>
       `).join('')}</div>
@@ -4831,29 +4870,106 @@ function closeLibDrill() {
   }
 }
 
+function _heartSvgHtml(on) {
+  return '<svg viewBox="0 0 24 24" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+}
+function _syncNowFavIfSameTrack(title, favOn) {
+  var cur = getZone();
+  var np = cur && cur.now_playing;
+  if (!np || !np.title) return;
+  if (String(np.title || '').trim().toLowerCase() === String(title || '').trim().toLowerCase()) {
+    _favTrackState = !!favOn;
+    updateFavBtnUI();
+  }
+}
+async function toggleOmniTrackFav(i) {
+  var t = (omniData.tracks || [])[i];
+  if (!t) return;
+  try {
+    var r = await api('/api/favorite/toggle', {
+      title: t.title || '',
+      artist: t.artist || '',
+      album: t.album || '',
+      image_key: t.image_key || '',
+    });
+    if (r && r.ok) {
+      t.favorited = !!r.favorited;
+      var btn = $('omniFav_' + i);
+      if (btn) {
+        btn.classList.toggle('fav-on', t.favorited);
+        btn.title = t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
+        btn.innerHTML = _heartSvgHtml(t.favorited);
+      }
+      _syncNowFavIfSameTrack(t.title, t.favorited);
+      toast(t.favorited ? (L('已加入红心《', 'Added to favorites: ') + t.title + L('》', '')) : (L('已取消红心《', 'Removed favorite: ') + t.title + L('》', '')));
+    }
+  } catch (e) { toast(L('操作失败，请重试', 'Action failed')); }
+}
+async function toggleSheetTrackFav(i) {
+  var t = _sheetTracks[i];
+  if (!t) return;
+  var cleanT = t.clean_title || t.title || '';
+  var artist = t.artist || t.subtitle || sheetAlbumArtist || '';
+  try {
+    var r = await api('/api/favorite/toggle', {
+      title: cleanT,
+      artist: artist,
+      album: sheetAlbumTitle || '',
+      image_key: sheetAlbumImageKey || '',
+    });
+    if (r && r.ok) {
+      t.favorited = !!r.favorited;
+      var btn = $('trFav_' + i);
+      if (btn) {
+        btn.classList.toggle('fav-on', t.favorited);
+        btn.title = t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
+        btn.innerHTML = _heartSvgHtml(t.favorited);
+      }
+      _syncNowFavIfSameTrack(cleanT, t.favorited);
+      toast(t.favorited ? (L('已加入红心《', 'Added to favorites: ') + cleanT + L('》', '')) : (L('已取消红心《', 'Removed favorite: ') + cleanT + L('》', '')));
+    }
+  } catch (e) { toast(L('操作失败，请重试', 'Action failed')); }
+}
 function playSheetTrackIdx(i, action) {
   if (_sheetTracks[i]) playSheetTrack(_sheetTracks[i].title, action);
 }
 async function openAlbumSheet(alb) {
-  sheetAlbumTitle = alb.title;
-  $('shTitle').textContent = alb.title;
-  $('shArtist').textContent = alb.subtitle || '';
-  $('shCover').src = alb.image_key ? `/api/cover/${encodeURIComponent(alb.image_key)}?size=260` : '';
-  $('shTracks').innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px">正在读取专辑曲目...</div>';
+  if (typeof alb === 'string') {
+    alb = { title: alb, subtitle: arguments[1] || '', image_key: arguments[2] || '' };
+  }
+  alb = alb || {};
+  sheetAlbumTitle = alb.title || '';
+  sheetAlbumArtist = alb.subtitle || '';
+  sheetAlbumImageKey = alb.image_key || '';
+  $('shTitle').textContent = sheetAlbumTitle;
+  $('shArtist').textContent = sheetAlbumArtist;
+  if ($('shMeta')) $('shMeta').textContent = '';
+  $('shCover').src = sheetAlbumImageKey ? `/api/cover/${encodeURIComponent(sheetAlbumImageKey)}?size=260` : '';
+  $('shTracks').innerHTML = '<div style="text-align:center;color:var(--muted);padding:20px">' + L('正在读取专辑曲目...', 'Loading album tracks...') + '</div>';
   $('albumSheetBg').classList.add('open');
   const cur = getZone();
-  const r = await api(`/api/library/album_tracks?album=${encodeURIComponent(alb.title)}&zone_id=${encodeURIComponent(cur?cur.zone_id:'')}`);
-  _sheetTracks = r.tracks || [];
+  const r = await api(`/api/library/album_tracks?album=${encodeURIComponent(sheetAlbumTitle)}&artist=${encodeURIComponent(sheetAlbumArtist)}&zone_id=${encodeURIComponent(cur?cur.zone_id:'')}`);
+  _sheetTracks = (r && r.tracks) ? r.tracks : [];
+  if ($('shMeta') && _sheetTracks.length) {
+    var metaParts = [_sheetTracks.length + L(' 首', ' tracks')];
+    if (r && r.total_duration_text) metaParts.push(r.total_duration_text);
+    $('shMeta').textContent = metaParts.join(' · ');
+  }
+  var hasAnyDur = _sheetTracks.some(function(x) { return !!(x && x.duration_text); });
   $('shTracks').innerHTML = _sheetTracks.length ? _sheetTracks.map((t, i) => `
     <div class="tr-row" onclick="playSheetTrackIdx(${i}, 'Play Now')">
-      <div style="width:22px;font-size:12px;color:var(--muted)">${i+1}</div>
+      <div class="tr-no">${i+1}</div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}</div>
-        ${t.subtitle ? `<div style="font-size:11px;color:var(--muted)">${esc(t.subtitle)}</div>` : ''}
+        <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.clean_title || t.title)}</div>
+        ${t.subtitle ? `<div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.subtitle)}</div>` : ''}
       </div>
+      <button type="button" class="tr-fav-btn ${t.favorited ? 'fav-on' : ''}" id="trFav_${i}" onclick="event.stopPropagation(); toggleSheetTrackFav(${i})" title="${t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite')}" aria-label="${L('红心收藏', 'Favorite')}">
+        ${_heartSvgHtml(!!t.favorited)}
+      </button>
+      ${hasAnyDur ? `<div class="tr-dur">${esc(t.duration_text || '')}</div>` : ''}
       <button class="btn sm" onclick="event.stopPropagation(); playSheetTrackIdx(${i}, 'Add Next')">+插播</button>
     </div>
-  `).join('') : '<div style="text-align:center;color:var(--muted);padding:16px">请直接点上方「立即播放」</div>';
+  `).join('') : '<div style="text-align:center;color:var(--muted);padding:16px">' + L('请直接点上方「立即播放」', 'Use Play Now above') + '</div>';
 }
 function closeSheet() { $('albumSheetBg').classList.remove('open'); }
 async function playSheetAlbum(action) {

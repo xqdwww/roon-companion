@@ -1332,17 +1332,17 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             "artists": artists_out,
             "composers": composers_out,
             "albums": albums_out,
-            "tracks": tracks_out[:limit],
+            "tracks": db.attach_tracks_meta(tracks_out[:limit]),
         }
 
     @app.get("/api/library/album_tracks")
-    def api_album_tracks(album: str, zone_id: str = ""):
+    def api_album_tracks(album: str, zone_id: str = "", artist: str = ""):
         tracks = (
             player.get_album_tracks(zone_id or None, album)
             if hasattr(player, "get_album_tracks")
             else []
         )
-        return {"album": album, "tracks": tracks}
+        return db.enrich_album_tracks(album, tracks, album_artist=artist)
 
     @app.get("/api/library/artist_albums")
     def api_artist_albums(artist: str, zone_id: str = ""):

@@ -708,3 +708,81 @@ def test_track_ai_brief_radio_parsing_and_caching(tmp_path: Path, monkeypatch: p
         assert r_t2_hit.status_code == 200 and r_t2_hit.json()["cached"] is True
         assert r_t2_hit.json()["resolved_title"] == "Blue in Green"
         assert calls["n"] == 3
+
+
+def test_album_tracks_enriches_duration_and_favorites(tmp_path: Path) -> None:
+    from roon_companion.lyrics_db import CompanionDB, fmt_track_duration, strip_track_prefix
+
+    assert strip_track_prefix("1. 仰葛煞") == "仰葛煞"
+    assert strip_track_prefix("1-2 Allegro") == "Allegro"
+    assert strip_track_prefix("21 Guns") == "21 Guns"
+    assert strip_track_prefix("1. 21 Guns") == "21 Guns"
+    assert fmt_track_duration(242) == "4:02"
+    assert fmt_track_duration(3725) == "1:02:05"
+    assert fmt_track_duration(0) == ""
+
+    class _TracksBridge(_FakeBridge):
+        def get_album_tracks(self, zone_id: str | None, album: str) -> list[dict[str, str]]:
+            return [
+                {"title": "1. Sultans of Swing", "subtitle": "Dire Straits"},
+                {"title": "2. Down to the Waterline", "subtitle": "Dire Straits"},
+            ]
+
+    tok = "a" * 32
+    state_dir = tmp_path / "state_album_tracks"
+    music_dir = tmp_path / "music"
+    music_dir.mkdir(parents=True, exist_ok=True)
+    cfg = Config(bind="127.0.0.1", state_dir=state_dir, music_root=music_dir, max_volume=80, access_token=tok)
+    app = create_app(cfg, bridge=_TracksBridge())
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    # Seed cached track durations into tracks_index
+    db = CompanionDB(str(state_dir / "companion.db"))
+    with db._lock, db._conn() as c:
+        c.execute(
+            """INSERT INTO tracks_index
+               (norm_title, norm_artist, norm_album, title, artist, album, genre, path, duration_sec)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            ("sultansofswing", "direstraits", "moneyfornothing", "Sultans of Swing", "Dire Straits", "Money For Nothing", "Rock", "/tmp/demo1.flac", 348),
+        )
+        c.execute(
+            """INSERT INTO tracks_index
+               (norm_title, norm_artist, norm_album, title, artist, album, genre, path, duration_sec)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            ("downtothewaterline", "direstraits", "moneyfornothing", "Down to the Waterline", "Dire Straits", "Money For Nothing", "Rock", "/tmp/demo2.flac", 241),
+        )
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # Initially un-favorited, both durations + total duration populated
+        r1 = client.get(
+            "/api/library/album_tracks",
+            params={"album": "Money For Nothing", "artist": "Dire Straits"},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["track_count"] == 2
+        assert d1["total_duration_sec"] == 589
+        assert d1["total_duration_text"] == "9:49"
+        assert d1["tracks"][0]["clean_title"] == "Sultans of Swing"
+        assert d1["tracks"][0]["title"] == "1. Sultans of Swing"
+        assert d1["tracks"][0]["duration_text"] == "5:48"
+        assert d1["tracks"][0]["favorited"] is False
+        assert d1["tracks"][1]["duration_text"] == "4:01"
+
+        # Toggle favorite on track 1 -> album_tracks immediately reflects favorited=True
+        rf = client.post(
+            "/api/favorite/toggle",
+            headers=headers,
+            json={"title": "Sultans of Swing", "artist": "Dire Straits", "album": "Money For Nothing"},
+        )
+        assert rf.status_code == 200 and rf.json()["favorited"] is True
+
+        r2 = client.get(
+            "/api/library/album_tracks",
+            params={"album": "Money For Nothing", "artist": "Dire Straits"},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        assert r2.json()["tracks"][0]["favorited"] is True
+        assert r2.json()["tracks"][1]["favorited"] is False
