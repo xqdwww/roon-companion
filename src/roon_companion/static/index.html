@@ -290,10 +290,31 @@ html, body {
   width: 48px; height: 48px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
   margin-right: 10px; background: rgba(255,255,255,0.06);
 }
-.clue-row {
-  display: flex; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border);
+#weeklyCluesBody { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.clue-intro {
+  font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 10px;
 }
-.clue-row:last-child { border-bottom: none; padding-bottom: 2px; }
+.clue-list { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+.clue-row {
+  display: flex; align-items: center; padding: 10px 11px; border-radius: 13px;
+  background: rgba(255,255,255,0.038); border: 1px solid var(--border);
+  margin-bottom: 9px; flex: 1; min-width: 0;
+}
+.clue-row:last-child { margin-bottom: 0; }
+.clue-cov {
+  width: 50px; height: 50px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
+  margin-right: 11px; background: rgba(255,255,255,0.07);
+  display: flex; align-items: center; justify-content: center; font-size: 20px;
+}
+.clue-body { flex: 1; min-width: 0; margin-right: 9px; }
+.clue-title {
+  font-size: 13px; font-weight: 700; color: var(--text); line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.clue-sub {
+  font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .clue-badge {
   display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
   background: var(--gold-dim); color: var(--gold); margin-bottom: 3px;
@@ -497,32 +518,35 @@ input[type="range"]::-webkit-slider-thumb {
 .mood-sub { font-size: 11px; color: rgba(255,255,255,0.78); margin-top: 2px; }
 
 /* International Live Radio Cards in 随心听 (decluttered: no nested border badges) */
-.live-radio-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
-@media (min-width: 480px) { .live-radio-grid { grid-template-columns: 1fr 1fr; } }
+.live-radio-grid {
+  display: grid; grid-template-columns: 1fr; gap: 7px;
+  flex: 1; grid-auto-rows: 1fr;
+}
+@media (min-width: 480px) { .live-radio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .radio-st-card {
   display: flex; align-items: center;
-  padding: 10px 10px; border-radius: 12px;
+  padding: 8px 9px; border-radius: 12px;
   background: rgba(255,255,255,0.038); border: 1px solid transparent;
   cursor: pointer; text-align: left; transition: transform 0.12s, border-color 0.2s, background 0.2s;
-  min-width: 0; min-height: 64px;
+  min-width: 0; min-height: 54px;
 }
-.radio-st-card > * + * { margin-left: 10px; }
+.radio-st-card > * + * { margin-left: 9px; }
 .radio-st-card:active { transform: scale(0.98); background: var(--glass-hi); }
 .radio-st-card.playing {
   border-color: rgba(229,190,103,0.62);
   background: linear-gradient(135deg, rgba(229,190,103,0.14), rgba(255,255,255,0.05));
 }
 .radio-st-cov {
-  width: 38px; height: 38px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
+  width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
   background: rgba(255,255,255,0.06);
 }
 .radio-st-meta { flex: 1; min-width: 0; }
 .radio-st-name {
-  font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.28;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .radio-st-sub {
-  font-size: 11px; color: var(--muted); margin-top: 3px;
+  font-size: 11px; color: var(--muted); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .radio-st-fmt { font-weight: 700; color: var(--muted); }
@@ -532,26 +556,35 @@ input[type="range"]::-webkit-slider-thumb {
   list-style: none; padding: 6px 2px; user-select: none;
 }
 .nat-details summary::-webkit-details-marker { display: none; }
-.nat-pill-list { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 8px; }
+.nat-pill-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 10px; margin-top: 6px; margin-bottom: 14px;
+}
 .nat-pill {
   display: flex; flex-direction: row; align-items: center;
-  padding: 9px 10px; border-radius: 13px; text-align: left; min-height: 62px;
+  padding: 11px 12px; border-radius: 13px; text-align: left; min-height: 78px; min-width: 0;
   background: rgba(255,255,255,0.04);
   border: 1px solid rgba(255,255,255,0.085);
   color: var(--text); cursor: pointer; touch-action: manipulation;
   transition: transform 0.12s, border-color 0.18s, background 0.18s;
 }
+.nat-pill:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.nat-footer {
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  padding-top: 12px;
+}
 .nat-pill:hover { border-color: rgba(229,190,103,0.38); background: rgba(255,255,255,0.065); }
 .nat-pill:active { transform: scale(0.97); background: var(--gold-dim); border-color: rgba(229,190,103,0.55); }
 .nat-cov {
-  width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
-  margin-right: 10px; display: flex; align-items: center; justify-content: center;
-  font-size: 18px; box-shadow: 0 4px 12px rgba(0,0,0,0.32);
+  width: 50px; height: 50px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
+  margin-right: 11px; display: flex; align-items: center; justify-content: center;
+  font-size: 19px; box-shadow: 0 4px 12px rgba(0,0,0,0.32);
   background: rgba(255,255,255,0.07);
 }
 .nat-meta { flex: 1; min-width: 0; }
 .nat-pill-main {
-  display: block; font-size: 13.5px; font-weight: 600; line-height: 1.25;
+  display: block; font-size: 14px; font-weight: 600; line-height: 1.28;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .nat-pill-sub {
@@ -970,39 +1003,64 @@ pre.yaml {
   border: 1px solid rgba(255,255,255,0.06); margin-bottom: 12px;
 }
 
+#tasteContent { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .taste-unified {
-  padding: 12px 13px; border-radius: 13px; margin-bottom: 12px;
+  padding: 10px 12px; border-radius: 13px; margin-bottom: 9px;
   background: rgba(255,255,255,0.035); border: 1px solid var(--border);
 }
 .taste-persona-line {
-  font-size: 14px; font-weight: 700; color: var(--gold); line-height: 1.4;
+  font-size: 14px; font-weight: 700; color: var(--gold); line-height: 1.38;
 }
 .taste-meta-line {
-  font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.5;
+  font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.42;
 }
 .taste-line {
-  padding: 8px 0 0; margin-top: 8px; border-top: 1px solid var(--border);
-  font-size: 12.5px; line-height: 1.55; color: rgba(245,245,247,0.88);
+  padding: 5px 0 0; margin-top: 5px; border-top: 1px solid var(--border);
+  font-size: 11.8px; line-height: 1.44; color: rgba(245,245,247,0.88);
 }
 .taste-line strong { color: var(--text); font-weight: 700; margin-right: 6px; }
+.rec-grid {
+  display: grid; grid-template-columns: 1fr; gap: 9px; margin-top: 6px;
+}
+@media (min-width: 520px) {
+  .rec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .rec-card {
-  display: flex; align-items: flex-start; padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  display: flex; flex-direction: column; min-width: 0;
+  padding: 9px 10px; border-radius: 13px;
+  background: rgba(255,255,255,0.038); border: 1px solid var(--border);
 }
-.rec-card:last-child { border-bottom: none; padding-bottom: 2px; }
+.rec-top { display: flex; align-items: center; min-width: 0; }
 .rec-cov {
-  width: 62px; height: 62px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
-  background: rgba(255,255,255,0.07); margin-right: 11px;
+  width: 44px; height: 44px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
+  background: rgba(255,255,255,0.07); margin-right: 9px;
+  display: flex; align-items: center; justify-content: center; font-size: 18px;
 }
-.rec-body { flex: 1; min-width: 0; }
+.rec-head { flex: 1; min-width: 0; }
 .rec-title {
-  font-size: 13.5px; font-weight: 800; color: var(--text); line-height: 1.3;
+  font-size: 12.8px; font-weight: 800; color: var(--text); line-height: 1.26;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.rec-art { font-size: 12px; font-weight: 600; color: var(--gold); margin-top: 2px; }
-.rec-why { font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
-.rec-acts { display: flex; flex-wrap: wrap; margin-top: 7px; }
-.rec-acts > * { margin-right: 6px; margin-bottom: 4px; }
+.rec-art {
+  font-size: 11.5px; font-weight: 600; color: var(--gold); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rec-meta {
+  font-size: 10.5px; color: var(--muted); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rec-why {
+  font-size: 11px; color: var(--muted); margin-top: 5px; line-height: 1.38;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.rec-acts {
+  display: flex; flex-wrap: wrap; align-items: center;
+  margin-top: auto; padding-top: 6px;
+}
+.rec-acts > * { margin-right: 5px; margin-bottom: 2px; }
+.rec-acts .btn.sm { padding: 5px 8px; font-size: 11px; border-radius: 8px; }
+.rec-acts .rec-dismiss { margin-left: auto; margin-right: 0; }
+.taste-foot { margin-top: auto; padding-top: 2px; }
 .ne-stat-row {
   display: flex; align-items: center; justify-content: space-between;
   padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,0.04);
@@ -1151,12 +1209,20 @@ pre.yaml {
     margin-bottom: 0; overflow-y: auto;
   }
 
-  /* Tab 2 (Radio): Balanced Equal 2-Column Radio & Discovery Grid */
+  /* Tab 2 (Radio): Aligned 2x2 Equal-Height Radio & Discovery Grid */
   .radio-grid {
-    display: grid; grid-template-columns: 1fr 1fr;
-    gap: 18px; align-items: start;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px 18px;
+    align-items: stretch;
   }
-  .radio-left { position: static; }
+  .radio-grid > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .radio-span-all { grid-column: 1 / -1; }
 
   /* Tab 3 (Library): Wide 4-5 Column Album Grid */
   .alb-grid { grid-template-columns: repeat(4, 1fr); gap: 14px; }
@@ -1356,6 +1422,7 @@ html[data-theme="light"] .stat-box,
 html[data-theme="light"] .url-row,
 html[data-theme="light"] .ne-stat-row,
 html[data-theme="light"] .taste-insight,
+html[data-theme="light"] .clue-row,
 html[data-theme="light"] .rec-card,
 html[data-theme="light"] .audit-card,
 html[data-theme="light"] .mag-sec,
@@ -1620,87 +1687,83 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
   <!-- TAB 2: BALANCED RADIO & DISCOVERY -->
   <section id="tab-radio" class="page">
     <div class="radio-grid">
-      <div class="radio-left">
-        <div id="radioActiveBar" class="card" style="display:none;border-color:rgba(229,190,103,0.45)">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div>
-              <div style="font-size:12px;color:var(--gold);font-weight:700">整专电台运行中</div>
-              <div id="radioActiveLbl" style="font-size:14px;font-weight:700;margin-top:2px"></div>
-            </div>
-            <button class="btn sm danger" onclick="stopRadio()">停止</button>
+      <div id="radioActiveBar" class="card radio-span-all" style="display:none;border-color:rgba(229,190,103,0.45)">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div>
+            <div style="font-size:12px;color:var(--gold);font-weight:700">整专电台运行中</div>
+            <div id="radioActiveLbl" style="font-size:14px;font-weight:700;margin-top:2px"></div>
+          </div>
+          <button class="btn sm danger" onclick="stopRadio()">停止</button>
+        </div>
+      </div>
+
+      <!-- Row 1 Left: International Online Hi-Fi Live Radio Stations -->
+      <div class="card" id="liveRadioCard">
+        <div class="sec-head" style="margin-top:0">
+          <div class="sec-title">在线电台</div>
+          <button class="btn sm" onclick="loadLiveRadio(true)" title="刷新电台列表">↻ <span id="liveRadioCnt">10</span></button>
+        </div>
+        <div id="liveRadioGrid" class="live-radio-grid">
+          <div style="font-size:12px;color:var(--muted);padding:8px 2px">正在载入电台...</div>
+        </div>
+      </div>
+
+      <!-- Row 1 Right: Weekly "Three Clues" Card (A6: Dormant Gem + Heart in NAS + Missing Gem) -->
+      <div class="card" id="weeklyCluesCard">
+        <div class="sec-head" style="margin-top:0">
+          <div class="sec-title">本周三线索</div>
+          <button class="btn sm" onclick="loadWeeklyClues(true)" title="换一组本周线索">↻ 换一组</button>
+        </div>
+        <div id="weeklyCluesBody">
+          <div style="font-size:12px;color:var(--muted);padding:6px 0">正在整理馆藏与红心线索...</div>
+        </div>
+      </div>
+
+      <!-- Row 2 Left: Unified Local Roon Stations (All 11 Curated Stations + Pre-Listen Preview + Auto-Continue) -->
+      <div class="card" id="nativeRadioCard">
+        <div class="sec-head" style="margin-top:0">
+          <div>
+            <div class="sec-title">本地电台 <span id="nativeRadioCnt" class="sec-sub">(11)</span></div>
+            <div id="nativeRadioUpd" class="sec-sub" style="margin-top:2px">11 个精选 Roon 本地电台歌单</div>
+          </div>
+          <div style="display:flex;align-items:center">
+            <button class="btn sm" style="margin-right:6px" onclick="openRadioPreview('')" title="试听前预览 5 张并支持锁定重抽">预览重抽</button>
+            <button class="btn sm gold" onclick="refreshNativeRadio()" title="重新抽选 11 个 Roon 本地歌单">↻ 同步</button>
           </div>
         </div>
-
-        <!-- International Online Hi-Fi Live Radio Stations -->
-        <div class="card">
-          <div class="sec-head" style="margin-top:0">
-            <div class="sec-title">在线电台</div>
-            <button class="btn sm" onclick="loadLiveRadio(true)" title="刷新电台列表">↻ <span id="liveRadioCnt">10</span></button>
-          </div>
-          <div id="liveRadioGrid" class="live-radio-grid">
-            <div style="font-size:12px;color:var(--muted);padding:8px 2px">正在载入电台...</div>
-          </div>
-        </div>
-
-        <!-- Unified Local Roon Stations (All 11 Curated Stations + Pre-Listen Preview + Auto-Continue) -->
-        <div class="card">
-          <div class="sec-head" style="margin-top:0">
+        <div id="nativeStationList" class="nat-pill-list" style="margin-top:4px"></div>
+        <div id="radioPreviewBox" class="rp-box" style="display:none"></div>
+        <div class="nat-footer">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
             <div>
-              <div class="sec-title">本地电台 <span id="nativeRadioCnt" class="sec-sub">(11)</span></div>
-              <div id="nativeRadioUpd" class="sec-sub" style="margin-top:2px">11 个精选 Roon 本地电台歌单</div>
+              <div style="font-size:13.5px;font-weight:600">播完自动续播</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:2px">整张专辑播完后自动同流派续接</div>
             </div>
-            <div style="display:flex;align-items:center">
-              <button class="btn sm" style="margin-right:6px" onclick="openRadioPreview('')" title="试听前预览 5 张并支持锁定重抽">预览重抽</button>
-              <button class="btn sm gold" onclick="refreshNativeRadio()" title="重新抽选 11 个 Roon 本地歌单">↻ 同步</button>
-            </div>
+            <button id="swAutoRadio" class="switch on" onclick="toggleAutoRadio()"></button>
           </div>
-          <div id="nativeStationList" class="nat-pill-list" style="margin-top:4px"></div>
-          <div id="radioPreviewBox" class="rp-box" style="display:none"></div>
-          <div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-              <div>
-                <div style="font-size:13.5px;font-weight:600">播完自动续播</div>
-                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">整张专辑播完后自动同流派续接</div>
-              </div>
-              <button id="swAutoRadio" class="switch on" onclick="toggleAutoRadio()"></button>
-            </div>
-            <div class="seg">
-              <button id="modeAlb" class="active" onclick="setRadioMode('album')">整专连播</button>
-              <button id="modeShuf" onclick="setRadioMode('shuffle')">流派随机</button>
-            </div>
+          <div class="seg">
+            <button id="modeAlb" class="active" onclick="setRadioMode('album')">整专连播</button>
+            <button id="modeShuf" onclick="setRadioMode('shuffle')">流派随机</button>
           </div>
         </div>
       </div>
 
-      <div class="radio-right">
-        <!-- Weekly "Three Clues" Card (A6: Dormant Gem + Heart in NAS + Missing Gem) -->
-        <div class="card" id="weeklyCluesCard">
-          <div class="sec-head" style="margin-top:0">
-            <div class="sec-title">本周三线索</div>
-            <button class="btn sm" onclick="loadWeeklyClues(true)" title="换一组本周线索">↻ 换一组</button>
-          </div>
-          <div id="weeklyCluesBody">
-            <div style="font-size:12px;color:var(--muted);padding:6px 0">正在整理馆藏与红心线索...</div>
+      <!-- Row 2 Right: Dynamic Taste Analysis & Out-of-Library Recommendations -->
+      <div class="card" id="tasteCard">
+        <div class="sec-head" style="margin-top:0">
+          <div class="sec-title">品味与新碟</div>
+          <div style="display:flex;align-items:center">
+            <select id="tasteIntervalSel" class="sel-in" style="height:30px;padding:0 8px;font-size:11px;width:auto;margin-right:6px" onchange="changeTasteInterval()">
+              <option value="24">每1天</option>
+              <option value="72" selected>每3天</option>
+              <option value="168">每7天</option>
+              <option value="336">每14天</option>
+            </select>
+            <button class="btn sm gold" id="btnTasteRefresh" onclick="refreshTasteNow()">↻ 更新</button>
           </div>
         </div>
-
-        <!-- Dynamic Taste Analysis & Out-of-Library Recommendations -->
-        <div class="card" id="tasteCard">
-          <div class="sec-head" style="margin-top:0">
-            <div class="sec-title">品味与新碟</div>
-            <div style="display:flex;align-items:center">
-              <select id="tasteIntervalSel" class="sel-in" style="height:30px;padding:0 8px;font-size:11px;width:auto;margin-right:6px" onchange="changeTasteInterval()">
-                <option value="24">每1天</option>
-                <option value="72" selected>每3天</option>
-                <option value="168">每7天</option>
-                <option value="336">每14天</option>
-              </select>
-              <button class="btn sm gold" id="btnTasteRefresh" onclick="refreshTasteNow()">↻ 更新</button>
-            </div>
-          </div>
-          <div id="tasteContent">
-            <div style="font-size:12px;color:var(--muted);padding:10px 0;text-align:center">正在分析近期听歌记录...</div>
-          </div>
+        <div id="tasteContent">
+          <div style="font-size:12px;color:var(--muted);padding:10px 0;text-align:center">正在分析近期听歌记录...</div>
         </div>
       </div>
     </div>
@@ -3948,34 +4011,44 @@ function renderTasteCard() {
   `).join('');
 
   _tasteRecs = d.recommendations || [];
-  const renderRecItem = (r, i) => `
-    <div class="rec-card">
-      ${r.cover_url ? `<img class="rec-cov" loading="lazy" src="${esc(r.cover_url)}" alt="">` : '<div class="rec-cov" style="display:flex;align-items:center;justify-content:center;font-size:22px">💿</div>'}
-      <div class="rec-body">
-        <div class="rec-title">${esc(r.album)}</div>
-        <div class="rec-art">${esc(r.artist)}${r.year ? ' · ' + esc(r.year) : ''}${r.genre ? ' · ' + esc(r.genre) : ''}</div>
-        <div class="rec-why">${esc(r.reason)}</div>
+  const renderRecItem = (r, i) => {
+    const metaStr = [r.year, r.genre].filter(Boolean).map(x => esc(x)).join(' · ');
+    return `
+      <div class="rec-card">
+        <div class="rec-top">
+          ${r.cover_url ? `<img class="rec-cov" loading="lazy" src="${esc(r.cover_url)}" alt="">` : '<div class="rec-cov">💿</div>'}
+          <div class="rec-head">
+            <div class="rec-title" title="${esc(r.album)}">${esc(r.album)}</div>
+            <div class="rec-art" title="${esc(r.artist)}">${esc(r.artist)}</div>
+            ${metaStr ? `<div class="rec-meta">${metaStr}</div>` : ''}
+          </div>
+        </div>
+        <div class="rec-why" title="${esc(r.reason)}">${esc(r.reason)}</div>
         <div class="rec-acts">
           <button class="btn sm gold" onclick="openTasteRecNeteaseIdx(${i})">在线查碟</button>
           <button class="btn sm" onclick="copyTasteRecIdx(${i})">复制名</button>
-          <button class="btn sm" onclick="dismissTasteRecIdx(${i})" title="不感兴趣 / 换一张">✕</button>
+          <button class="btn sm rec-dismiss" onclick="dismissTasteRecIdx(${i})" title="不感兴趣 / 换一张">✕</button>
         </div>
       </div>
-    </div>
-  `;
+    `;
+  };
   let recsHtml = '<div style="font-size:12px;color:var(--muted);padding:8px">暂未搜到合适的库外新碟，请点击上方更新重试</div>';
+  let moreRecsHtml = '';
   if (_tasteRecs.length) {
     const topRecs = _tasteRecs.slice(0, 4).map((r, i) => renderRecItem(r, i)).join('');
     const moreRecs = _tasteRecs.slice(4, 6);
-    recsHtml = topRecs + (moreRecs.length ? `
-      <div style="margin-top:8px">
-        <button type="button" class="collapse-btn" onclick="toggleCollapseBox('tasteMoreRecs', 'tasteMoreArr')">
-          <span>展开另外 ${moreRecs.length} 张推荐新碟</span>
-          <span id="tasteMoreArr">▾</span>
-        </button>
-        <div id="tasteMoreRecs" style="display:none;margin-top:4px">${moreRecs.map((r, j) => renderRecItem(r, j + 4)).join('')}</div>
-      </div>
-    ` : '');
+    recsHtml = `<div class="rec-grid">${topRecs}</div>`;
+    if (moreRecs.length) {
+      moreRecsHtml = `
+        <div style="margin-top:8px">
+          <button type="button" class="collapse-btn" onclick="toggleCollapseBox('tasteMoreRecs', 'tasteMoreArr')">
+            <span>展开另外 ${moreRecs.length} 张推荐新碟</span>
+            <span id="tasteMoreArr">▾</span>
+          </button>
+          <div id="tasteMoreRecs" style="display:none;margin-top:8px"><div class="rec-grid">${moreRecs.map((r, j) => renderRecItem(r, j + 4)).join('')}</div></div>
+        </div>
+      `;
+    }
   }
 
   _tasteUnowned = d.netease_liked_unowned || [];
@@ -3999,6 +4072,7 @@ function renderTasteCard() {
   const roonFavN = m.roon_favorites_count || 0;
   const roonPlayN = m.total_roon_plays || m.window_plays || 0;
   const tagSummary = [gText, lText].filter(Boolean).join(' ｜ ');
+  const footHtml = (moreRecsHtml || unownedHtml) ? `<div class="taste-foot">${moreRecsHtml}${unownedHtml}</div>` : '';
   el.innerHTML = `
     <div class="taste-unified">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap">
@@ -4008,9 +4082,9 @@ function renderTasteCard() {
       ${tagSummary ? `<div class="taste-meta-line">${esc(tagSummary)}</div>` : ''}
       ${insightsHtml}
     </div>
-    <div class="daily-sec-hdr" style="margin-top:4px">库外新碟推荐</div>
+    <div class="daily-sec-hdr" style="margin-top:2px">库外新碟推荐</div>
     ${recsHtml}
-    ${unownedHtml}
+    ${footHtml}
   `;
 }
 
@@ -4360,20 +4434,27 @@ async function loadWeeklyClues(force) {
     var rows = _weeklyCluesItems.map(function(c, i) {
       var bCls = c.kind === 'heart_local' ? 'green' : (c.kind === 'missing_gem' ? 'blue' : '');
       var actBtn = c.kind === 'missing_gem'
-        ? '<button class="btn sm" onclick="playWeeklyClueIdx(' + i + ')">在线查找</button>'
-        : '<button class="btn sm gold" onclick="playWeeklyClueIdx(' + i + ')">▶ 播放</button>';
+        ? '<button class="btn sm" style="flex-shrink:0" onclick="playWeeklyClueIdx(' + i + ')">在线查找</button>'
+        : '<button class="btn sm gold" style="flex-shrink:0" onclick="playWeeklyClueIdx(' + i + ')">▶ 播放</button>';
+      var covSrc = c.cover_url
+        ? esc(c.cover_url)
+        : (c.image_key ? ('/api/cover/' + encodeURIComponent(c.image_key) + '?size=140') : '');
+      var covHtml = covSrc
+        ? '<img class="clue-cov" loading="lazy" src="' + covSrc + '" alt="">'
+        : '<div class="clue-cov">' + (c.kind === 'missing_gem' ? '💿' : (c.kind === 'heart_local' ? '❤️' : '📀')) + '</div>';
       return '<div class="clue-row">' +
-        '<div style="flex:1;min-width:0;margin-right:8px">' +
+        covHtml +
+        '<div class="clue-body">' +
           '<span class="clue-badge ' + bCls + '">' + esc(c.badge) + '</span>' +
-          '<div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(c.title) + '</div>' +
-          '<div style="font-size:11.5px;color:var(--muted);margin-top:1px">' + esc(c.artist || '') + ' · ' + esc(c.note || '') + '</div>' +
+          '<div class="clue-title">' + esc(c.title) + '</div>' +
+          '<div class="clue-sub">' + esc(c.artist || '') + (c.note ? ' · ' + esc(c.note) : '') + '</div>' +
         '</div>' +
         actBtn +
       '</div>';
     }).join('');
     body.innerHTML =
-      '<div style="font-size:12px;color:var(--text);line-height:1.5;margin-bottom:6px;opacity:0.88">' + esc(d.thread_note || '') + '</div>' +
-      rows;
+      (d.thread_note ? '<div class="clue-intro">' + esc(d.thread_note) + '</div>' : '') +
+      '<div class="clue-list">' + rows + '</div>';
   } catch (e) {
     body.innerHTML = '<div style="font-size:12px;color:var(--muted)">线索读取失败</div>';
   }
