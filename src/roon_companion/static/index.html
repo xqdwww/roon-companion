@@ -2313,7 +2313,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 
 <!-- Daily Album Full Magazine Editorial Sheet -->
 <div id="dailySheetBg" class="sheet-bg" onclick="if(event.target===this)closeDailySheet()">
-  <div class="sheet" style="max-height:90dvh">
+  <div class="sheet" style="max-height:90vh;max-height:90dvh">
     <div style="display:flex;align-items:center">
       <img id="dmCover" style="width:78px;height:78px;border-radius:14px;object-fit:cover;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);margin-right:12px;flex-shrink:0">
       <div style="flex:1;min-width:0">
@@ -2334,7 +2334,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 
 <!-- Multi-Platform Online Music Catalog Search & Cross-Device Wantlist Sheet -->
 <div id="neSearchSheetBg" class="sheet-bg" onclick="if(event.target===this)closeNeSearchSheet()">
-  <div class="sheet" style="max-height:86dvh">
+  <div class="sheet" style="max-height:86vh;max-height:86dvh">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
       <div id="neModalTitle" style="font-size:17px;font-weight:700">在线曲库查找</div>
       <div style="display:flex;align-items:center">
@@ -2353,13 +2353,13 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button id="neTabSaved" onclick="setNeModalTab('saved')">📌 待查 0</button>
     </div>
     <div id="neModalStatus" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
-    <div id="neModalBody" class="sheet-tracks" style="max-height:52dvh"></div>
+    <div id="neModalBody" class="sheet-tracks" style="max-height:52vh;max-height:52dvh"></div>
   </div>
 </div>
 
 <!-- Recording Specs, Local Booklets (B4) & 3-Step Library Trail (A4) Sheet -->
 <div id="specsSheetBg" class="sheet-bg" onclick="if(event.target===this)closeSpecsSheet()">
-  <div class="sheet" style="max-height:88dvh">
+  <div class="sheet" style="max-height:88vh;max-height:88dvh">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
       <div id="specsSheetTitle" style="font-size:17px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:8px">录音规格与漫游</div>
       <button class="btn sm sheet-close-btn" onclick="closeSpecsSheet()">✕</button>
@@ -2368,7 +2368,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button id="spTabSpecs" class="active" onclick="setSpecsTab('specs')">AI 解读 · 规格</button>
       <button id="spTabTrail" onclick="setSpecsTab('trail')">馆藏三步漫游</button>
     </div>
-    <div id="specsSheetBody" class="sheet-tracks" style="max-height:64dvh"></div>
+    <div id="specsSheetBody" class="sheet-tracks" style="max-height:64vh;max-height:64dvh"></div>
   </div>
 </div>
 
