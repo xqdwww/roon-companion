@@ -857,6 +857,11 @@ class DailyAlbumCurator:
             res["cover_url"] = f"/api/daily_album/cover/{urllib.parse.quote(res['key'])}"
         else:
             res["cover_url"] = ""
+        # Favorites are live user state, so enrich copies outside the editorial cache.
+        res["tracks"] = self.db.attach_tracks_meta(
+            [dict(track, album=res.get("album", "")) for track in note.get("tracks", [])],
+            album_artist=res.get("artist", ""),
+        )
         # Strip raw filesystem path from client JSON
         res.pop("cover_path", None)
         return res

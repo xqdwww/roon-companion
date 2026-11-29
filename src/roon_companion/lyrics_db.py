@@ -525,8 +525,27 @@ class CompanionDB:
         matched_rows: list[dict | None] = []
         to_probe: dict[int, str] = {}
         na_alb = norm_key(album_artist)
+        directory_files: dict[str, list[tuple[str, str, str]]] = {}
+        album_dirs = {os.path.dirname(r["path"]) for r in idx_rows
+                      if r["path"] and nal and nal in (r["norm_album"] or "")}
 
-        for t in raw_list:
+        def scan_directory(directory):
+            if directory not in directory_files:
+                files = []
+                try:
+                    with os.scandir(directory) as entries:
+                        for entry in entries:
+                            stem, ext = os.path.splitext(entry.name)
+                            if entry.name.startswith(".") or ext.lower() not in AUDIO_EXTS or not entry.is_file():
+                                continue
+                            name = re.sub(r"^\s*(?:\d{1,2}\s*[-–.]\s*)?\d{1,3}\s*[-–.\s]+", "", stem)
+                            files.append((entry.path, norm_key(name), _file_track_no(entry.path)))
+                except OSError:
+                    pass
+                directory_files[directory] = files
+            return directory_files[directory]
+
+        for idx_i, t in enumerate(raw_list):
             raw_title = str(t.get("title") or "").strip()
             clean_title = strip_track_prefix(raw_title)
             nt = norm_key(clean_title)
@@ -543,15 +562,18 @@ class CompanionDB:
                 rnal = r.get("norm_album") or ""
                 if nt and rnt == nt:
                     sc += 50
-                elif nt and len(nt) >= 2 and (nt in rnt or rnt in nt):
+                elif rnt and len(nt) >= 2 and (nt in rnt or rnt in nt):
                     sc += 24
+                same_number = bool(tno and rnal and nal and nal in rnal and _file_track_no(r.get("path") or "") == tno)
+                if not sc and not same_number:
+                    continue
                 if nal and rnal == nal:
                     sc += 25
                 elif nal and len(nal) >= 2 and (nal in rnal or rnal in nal):
                     sc += 12
                 if na and rna and (na == rna or na in rna or rna in na):
                     sc += 14
-                if tno and rnal and (rnal == nal or (nal and nal in rnal)) and _file_track_no(r.get("path") or "") == tno:
+                if same_number:
                     sc += 18
                 if sc > best_sc:
                     best_sc = sc
@@ -559,48 +581,74 @@ class CompanionDB:
             if best is not None and best_sc < 24:
                 best = None
             matched_rows.append(best)
-            if best is not None and int(best.get("duration_sec") or 0) <= 0:
-                fp = best.get("path") or ""
-                if fp and len(to_probe) < 60 and os.path.isfile(fp):
-                    to_probe[int(best["id"])] = fp
+
+            cached_path = (best or {}).get("path") or ""
+            if cached_path and os.path.isfile(cached_path):
+                if not best.get("duration_sec"):
+                    to_probe[idx_i] = cached_path
+                continue
+
+            # Restrict repairs to this track's directory. A tied match is ambiguous.
+            directories = [os.path.dirname(cached_path)] if cached_path else album_dirs
+            candidates = []
+            for directory in directories:
+                for path, stem, number in scan_directory(directory):
+                    if not stem or not nt or (nt not in stem and stem not in nt):
+                        continue
+                    score = (stem == nt, bool(tno and tno == number))
+                    candidates.append((score, path))
+            candidates.sort(reverse=True)
+            if candidates and (len(candidates) == 1 or candidates[0][0] > candidates[1][0]):
+                to_probe[idx_i] = candidates[0][1]
+
+        def probe_duration(path):
+            try:
+                audio = mutagen.File(path)
+                return max(0, round(audio.info.length)) if audio is not None and audio.info else 0
+            except (OSError, mutagen.MutagenError, AttributeError, ValueError):
+                return 0
 
         probed_durs: dict[int, int] = {}
         if to_probe:
-            def _probe_one(item):
-                rid, fp = item
-                try:
-                    mf = mutagen.File(fp)
-                    sec = int(round(float(getattr(getattr(mf, "info", None), "length", 0) or 0)))
-                    return rid, max(0, sec)
-                except Exception:
-                    return rid, 0
-
             with ThreadPoolExecutor(max_workers=6) as pool:
-                for rid, sec in pool.map(_probe_one, to_probe.items()):
+                for i, sec in zip(to_probe, pool.map(probe_duration, to_probe.values())):
                     if sec > 0:
-                        probed_durs[rid] = sec
-
-            if probed_durs:
-                try:
-                    with self._lock, closing(self._conn()) as c:
-                        with c:
-                            c.executemany(
-                                "UPDATE tracks_index SET duration_sec=? WHERE id=?",
-                                [(sec, rid) for rid, sec in probed_durs.items()],
-                            )
-                except Exception:
-                    pass
+                        probed_durs[i] = sec
+        if probed_durs:
+            with self._lock, closing(self._conn()) as c, c:
+                for i, sec in probed_durs.items():
+                    row, path = matched_rows[i], to_probe[i]
+                    if row and path == row["path"]:
+                        c.execute("UPDATE tracks_index SET duration_sec=? WHERE id=? AND path=?", (sec, row["id"], path))
+                        continue
+                    title = strip_track_prefix(raw_list[i].get("title") or "")
+                    if row:
+                        # Keep the original artist, album, genre and row ID on a rename.
+                        updated = c.execute(
+                            """UPDATE OR IGNORE tracks_index SET path=?, duration_sec=?, title=?, norm_title=?
+                               WHERE id=? AND path=?""", (path, sec, title, norm_key(title), row["id"], row["path"]),
+                        )
+                        if updated.rowcount == 0:
+                            # An index refresh may already have added the replacement path.
+                            if c.execute("UPDATE tracks_index SET duration_sec=? WHERE path=?", (sec, path)).rowcount:
+                                c.execute("DELETE FROM tracks_index WHERE id=? AND path=?", (row["id"], row["path"]))
+                    else:
+                        artist = raw_list[i].get("subtitle") or album_artist
+                        c.execute(
+                            """INSERT INTO tracks_index
+                               (norm_title, norm_artist, norm_album, title, artist, album, genre, path, duration_sec)
+                               VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET duration_sec=excluded.duration_sec""",
+                            (norm_key(title), norm_key(artist), nal, title, artist, album, "", path, sec),
+                        )
 
         enriched = []
         total_sec = 0
-        for t, row in zip(raw_list, matched_rows):
+        for idx_i, (t, row) in enumerate(zip(raw_list, matched_rows)):
             raw_title = str(t.get("title") or "").strip()
             clean_title = strip_track_prefix(raw_title)
             sub = str(t.get("subtitle") or "").strip()
-            track_artist = sub or (row.get("artist") if row else "") or album_artist or ""
-            dur_sec = 0
-            if row is not None:
-                dur_sec = int(row.get("duration_sec") or 0) or probed_durs.get(int(row["id"]), 0)
+            track_artist = (row or {}).get("artist") or sub or album_artist or ""
+            dur_sec = probed_durs.get(idx_i) or int((row or {}).get("duration_sec") or 0)
             if dur_sec <= 0:
                 dur_sec = hist_dur.get(norm_key(clean_title), 0)
             if dur_sec > 0:
@@ -631,33 +679,38 @@ class CompanionDB:
             "tracks": enriched,
         }
 
-    def attach_tracks_meta(self, tracks: list[dict]) -> list[dict]:
+    def attach_tracks_meta(self, tracks: list[dict], album_artist: str = "") -> list[dict]:
         """Fast SQLite-only enrichment for search result single tracks (favorited + cached duration)."""
         if not tracks:
             return tracks
         fav_keys = self._load_fav_key_set()
         nts = [norm_key(strip_track_prefix(t.get("title") or "")) for t in tracks]
         nts = [x for x in dict.fromkeys(nts) if x][:80]
-        dur_map: dict[tuple[str, str], int] = {}
-        dur_title_map: dict[str, int] = {}
+        indexed = {}
         if nts:
             ph = ",".join("?" for _ in nts)
             with self._lock, closing(self._conn()) as c:
-                for r in c.execute(
-                    f"""SELECT norm_title, norm_album, COALESCE(duration_sec, 0) AS duration_sec
-                        FROM tracks_index WHERE norm_title IN ({ph}) AND duration_sec > 0 LIMIT 200""",
-                    tuple(nts),
-                ).fetchall():
-                    d = int(r["duration_sec"] or 0)
-                    if d > 0:
-                        dur_map[(r["norm_title"], r["norm_album"])] = d
-                        dur_title_map.setdefault(r["norm_title"], d)
+                for row in c.execute(
+                    f"""SELECT norm_title, norm_album, artist, duration_sec FROM tracks_index
+                        WHERE norm_title IN ({ph})""", tuple(nts),
+                ):
+                    indexed.setdefault((row["norm_title"], row["norm_album"]), []).append(row)
         for t in tracks:
             raw_title = str(t.get("title") or "").strip()
             clean_title = strip_track_prefix(raw_title)
             nt = norm_key(clean_title)
             nal = norm_key(t.get("album") or "")
-            dur_sec = int(t.get("duration_sec") or 0) or dur_map.get((nt, nal), 0) or dur_title_map.get(nt, 0)
+            matches = indexed.get((nt, nal), [])
+            artist = t.get("artist") or ""
+            if artist:
+                matches = [row for row in matches if norm_key(row["artist"]) == norm_key(artist)]
+            elif len(matches) == 1:
+                artist = matches[0]["artist"]
+            t["artist"] = artist or album_artist
+            t["clean_title"] = clean_title
+            dur_sec = int(t.get("duration_sec") or 0)
+            if not dur_sec and len(matches) == 1:
+                dur_sec = int(matches[0]["duration_sec"] or 0)
             t["duration_sec"] = dur_sec
             t["duration_text"] = fmt_track_duration(dur_sec)
             t["favorited"] = self._is_fav_in_set(

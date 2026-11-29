@@ -3243,7 +3243,8 @@ function updateFavBtnUI() {
   btn.classList.toggle('fav-on', on);
   btn.title = on ? '已红心收藏（点此取消）' : '红心收藏';
   btn.setAttribute('aria-label', btn.title);
-  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+  btn.setAttribute('aria-pressed', String(on));
+  btn.innerHTML = _heartSvgHtml(on);
 }
 async function syncNowFavorite(np) {
   var sig = (np.title || '') + '|' + (np.artist || '') + '|' + (np.album || '');
@@ -3261,23 +3262,7 @@ async function toggleNowFavorite() {
   var cur = getZone();
   var np = cur && cur.now_playing;
   if (!np || !np.title) return;
-  try {
-    var r = await api('/api/favorite/toggle', {
-      title: np.title || '',
-      artist: np.artist || '',
-      album: np.album || '',
-      image_key: np.image_key || '',
-    });
-    if (r && r.ok) {
-      _favTrackState = !!r.favorited;
-      updateFavBtnUI();
-      if (_favTrackState) {
-        toast(`已加入 Roon 红心《${np.title}》`);
-      } else {
-        toast(`已取消红心《${np.title}》`);
-      }
-    }
-  } catch (e) { toast('操作失败，请重试'); }
+  await toggleTrackFavorite(np, np.image_key);
 }
 function _isRadioStationLabel(str) {
   var s = String(str || '').trim().toLowerCase();
@@ -4309,9 +4294,10 @@ function openDailySheet() {
     html += `<div class="daily-sec-hdr" style="margin-top:4px">💿 完整曲目表（${trs.length} 首 · ${esc(spec.duration_str || '')}）</div>`;
     html += trs.map((t, i) => `
       <div class="tr-row" onclick="playDailyAllTrackIdx(${i})">
-        <div style="width:24px;font-size:12px;color:var(--muted)">${t.no}</div>
-        <div style="flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}</div>
-        <div style="font-size:12px;color:var(--muted)">${esc(t.dur_str || '')}</div>
+        <div class="tr-no">${esc(String(t.no))}</div>
+        <div style="flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.clean_title || t.title)}</div>
+        ${trackHeartButton('dailyFav', i, t)}
+        <div class="tr-dur">${esc(t.duration_text || t.dur_str || '')}</div>
       </div>
     `).join('');
   }
@@ -4743,12 +4729,10 @@ function renderOmniResults() {
         <div class="omni-row" onclick="playOmniTrackIdx(${i}, 'Play Now')">
           ${t.image_key ? `<img class="omni-cov" loading="lazy" src="/api/cover/${encodeURIComponent(t.image_key)}?size=160" alt="">` : '<div class="omni-cov">🎵</div>'}
           <div class="omni-info">
-            <div class="omni-t">${esc(t.title)}</div>
+            <div class="omni-t">${esc(t.clean_title || t.title)}</div>
             <div class="omni-s">${esc([t.artist, t.album].filter(Boolean).join(' · '))}</div>
           </div>
-          <button type="button" class="tr-fav-btn ${t.favorited ? 'fav-on' : ''}" id="omniFav_${i}" style="margin-left:6px" onclick="event.stopPropagation(); toggleOmniTrackFav(${i})" title="${t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite')}" aria-label="${L('红心收藏', 'Favorite')}">
-            <svg viewBox="0 0 24 24" fill="${t.favorited ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-          </button>
+          ${trackHeartButton('omniFav', i, t)}
           ${t.duration_text ? `<span class="tr-dur" style="margin-left:4px">${esc(t.duration_text)}</span>` : ''}
           <button class="btn sm omni-act" onclick="event.stopPropagation(); playOmniTrackIdx(${i}, 'Add Next')">+插播</button>
         </div>
@@ -4873,61 +4857,55 @@ function closeLibDrill() {
 function _heartSvgHtml(on) {
   return '<svg viewBox="0 0 24 24" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 }
-function _syncNowFavIfSameTrack(title, favOn) {
-  var cur = getZone();
-  var np = cur && cur.now_playing;
-  if (!np || !np.title) return;
-  if (String(np.title || '').trim().toLowerCase() === String(title || '').trim().toLowerCase()) {
-    _favTrackState = !!favOn;
-    updateFavBtnUI();
-  }
+function trackHeartButton(group, i, track) {
+  const on = !!track.favorited;
+  const label = on ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
+  return `<button type="button" class="tr-fav-btn${on ? ' fav-on' : ''}" id="${group}_${i}" aria-pressed="${on}" title="${label}" aria-label="${label}" onclick="event.stopPropagation(); toggleRowFavorite('${group}', ${i})">${_heartSvgHtml(on)}</button>`;
 }
-async function toggleOmniTrackFav(i) {
-  var t = (omniData.tracks || [])[i];
-  if (!t) return;
-  try {
-    var r = await api('/api/favorite/toggle', {
-      title: t.title || '',
-      artist: t.artist || '',
-      album: t.album || '',
-      image_key: t.image_key || '',
-    });
-    if (r && r.ok) {
-      t.favorited = !!r.favorited;
-      var btn = $('omniFav_' + i);
-      if (btn) {
-        btn.classList.toggle('fav-on', t.favorited);
-        btn.title = t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
-        btn.innerHTML = _heartSvgHtml(t.favorited);
-      }
-      _syncNowFavIfSameTrack(t.title, t.favorited);
-      toast(t.favorited ? (L('已加入红心《', 'Added to favorites: ') + t.title + L('》', '')) : (L('已取消红心《', 'Removed favorite: ') + t.title + L('》', '')));
-    }
-  } catch (e) { toast(L('操作失败，请重试', 'Action failed')); }
+function favoriteRows(group) {
+  if (group === 'trFav') return _sheetTracks;
+  if (group === 'dailyFav') return (dailyData && dailyData.tracks) || [];
+  return omniData.tracks || [];
 }
-async function toggleSheetTrackFav(i) {
-  var t = _sheetTracks[i];
-  if (!t) return;
-  var cleanT = t.clean_title || t.title || '';
-  var artist = t.artist || t.subtitle || sheetAlbumArtist || '';
+function toggleRowFavorite(group, i) {
+  const track = favoriteRows(group)[i];
+  if (!track) return;
+  const imageKey = group === 'trFav' ? sheetAlbumImageKey : group === 'dailyFav' ? dailyData.image_key : track.image_key;
+  return toggleTrackFavorite(track, imageKey);
+}
+function sameFavoriteTrack(a, b) {
+  if (!a || !b) return false;
+  const norm = v => String(v || '').normalize('NFKC').trim().toLowerCase();
+  return norm(a.clean_title || a.title) === norm(b.clean_title || b.title) &&
+    norm(a.artist) === norm(b.artist) && norm(a.album) === norm(b.album);
+}
+async function toggleTrackFavorite(track, imageKey) {
+  const title = track.clean_title || track.title;
   try {
-    var r = await api('/api/favorite/toggle', {
-      title: cleanT,
-      artist: artist,
-      album: sheetAlbumTitle || '',
-      image_key: sheetAlbumImageKey || '',
+    const r = await api('/api/favorite/toggle', {
+      title: title, artist: track.artist || '', album: track.album || '', image_key: imageKey || ''
     });
-    if (r && r.ok) {
-      t.favorited = !!r.favorited;
-      var btn = $('trFav_' + i);
-      if (btn) {
-        btn.classList.toggle('fav-on', t.favorited);
-        btn.title = t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
-        btn.innerHTML = _heartSvgHtml(t.favorited);
-      }
-      _syncNowFavIfSameTrack(cleanT, t.favorited);
-      toast(t.favorited ? (L('已加入红心《', 'Added to favorites: ') + cleanT + L('》', '')) : (L('已取消红心《', 'Removed favorite: ') + cleanT + L('》', '')));
+    if (!r || !r.ok) throw new Error('favorite');
+    const on = !!r.favorited;
+    ['trFav', 'omniFav', 'dailyFav'].forEach(function(group) {
+      favoriteRows(group).forEach(function(row, i) {
+        if (!sameFavoriteTrack(row, track)) return;
+        row.favorited = on;
+        const btn = $(group + '_' + i);
+        if (!btn) return;
+        btn.classList.toggle('fav-on', on);
+        btn.setAttribute('aria-pressed', String(on));
+        btn.title = on ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite');
+        btn.setAttribute('aria-label', btn.title);
+        btn.innerHTML = _heartSvgHtml(on);
+      });
+    });
+    const cur = getZone();
+    if (cur && sameFavoriteTrack(cur.now_playing, track)) {
+      _favTrackState = on;
+      updateFavBtnUI();
     }
+    toast((on ? L('已加入红心《', 'Added to favorites: ') : L('已取消红心《', 'Removed favorite: ')) + title + L('》', ''));
   } catch (e) { toast(L('操作失败，请重试', 'Action failed')); }
 }
 function playSheetTrackIdx(i, action) {
@@ -4941,6 +4919,7 @@ async function openAlbumSheet(alb) {
   sheetAlbumTitle = alb.title || '';
   sheetAlbumArtist = alb.subtitle || '';
   sheetAlbumImageKey = alb.image_key || '';
+  _sheetTracks = [];
   $('shTitle').textContent = sheetAlbumTitle;
   $('shArtist').textContent = sheetAlbumArtist;
   if ($('shMeta')) $('shMeta').textContent = '';
@@ -4949,10 +4928,11 @@ async function openAlbumSheet(alb) {
   $('albumSheetBg').classList.add('open');
   const cur = getZone();
   const r = await api(`/api/library/album_tracks?album=${encodeURIComponent(sheetAlbumTitle)}&artist=${encodeURIComponent(sheetAlbumArtist)}&zone_id=${encodeURIComponent(cur?cur.zone_id:'')}`);
-  _sheetTracks = (r && r.tracks) ? r.tracks : [];
+  if (alb.title !== sheetAlbumTitle || (alb.subtitle || '') !== sheetAlbumArtist) return;
+  _sheetTracks = ((r && r.tracks) || []).map(t => Object.assign({}, t, {album: sheetAlbumTitle}));
   if ($('shMeta') && _sheetTracks.length) {
     var metaParts = [_sheetTracks.length + L(' 首', ' tracks')];
-    if (r && r.total_duration_text) metaParts.push(r.total_duration_text);
+    if (r && r.total_duration_text) metaParts.push(L('总时长 ', 'Total ') + r.total_duration_text);
     $('shMeta').textContent = metaParts.join(' · ');
   }
   var hasAnyDur = _sheetTracks.some(function(x) { return !!(x && x.duration_text); });
@@ -4963,9 +4943,7 @@ async function openAlbumSheet(alb) {
         <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.clean_title || t.title)}</div>
         ${t.subtitle ? `<div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.subtitle)}</div>` : ''}
       </div>
-      <button type="button" class="tr-fav-btn ${t.favorited ? 'fav-on' : ''}" id="trFav_${i}" onclick="event.stopPropagation(); toggleSheetTrackFav(${i})" title="${t.favorited ? L('取消红心', 'Remove favorite') : L('加入红心', 'Add favorite')}" aria-label="${L('红心收藏', 'Favorite')}">
-        ${_heartSvgHtml(!!t.favorited)}
-      </button>
+      ${trackHeartButton('trFav', i, t)}
       ${hasAnyDur ? `<div class="tr-dur">${esc(t.duration_text || '')}</div>` : ''}
       <button class="btn sm" onclick="event.stopPropagation(); playSheetTrackIdx(${i}, 'Add Next')">+插播</button>
     </div>

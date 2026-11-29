@@ -724,7 +724,7 @@ def test_album_tracks_enriches_duration_and_favorites(tmp_path: Path) -> None:
     class _TracksBridge(_FakeBridge):
         def get_album_tracks(self, zone_id: str | None, album: str) -> list[dict[str, str]]:
             return [
-                {"title": "1. Sultans of Swing", "subtitle": "Dire Straits"},
+                {"title": "1. Sultans of Swing", "subtitle": "Dire Straits, Mark Knopfler"},
                 {"title": "2. Down to the Waterline", "subtitle": "Dire Straits"},
             ]
 
@@ -766,6 +766,8 @@ def test_album_tracks_enriches_duration_and_favorites(tmp_path: Path) -> None:
         assert d1["total_duration_text"] == "9:49"
         assert d1["tracks"][0]["clean_title"] == "Sultans of Swing"
         assert d1["tracks"][0]["title"] == "1. Sultans of Swing"
+        assert d1["tracks"][0]["artist"] == "Dire Straits"
+        assert d1["tracks"][0]["subtitle"] == "Dire Straits, Mark Knopfler"
         assert d1["tracks"][0]["duration_text"] == "5:48"
         assert d1["tracks"][0]["favorited"] is False
         assert d1["tracks"][1]["duration_text"] == "4:01"
@@ -786,3 +788,73 @@ def test_album_tracks_enriches_duration_and_favorites(tmp_path: Path) -> None:
         assert r2.status_code == 200
         assert r2.json()["tracks"][0]["favorited"] is True
         assert r2.json()["tracks"][1]["favorited"] is False
+
+        studio, live = db.attach_tracks_meta([
+            {"title": "Sultans of Swing", "artist": "Dire Straits", "album": name}
+            for name in ("Money For Nothing", "Live in London")
+        ])
+        assert (studio["duration_sec"], studio["favorited"]) == (348, True)
+        assert (live["duration_sec"], live["favorited"]) == (0, False)
+
+
+@pytest.mark.parametrize("cached_duration", [0, 999])
+def test_album_tracks_self_heals_missing_cached_path_from_live_directory(
+    tmp_path: Path, cached_duration: int
+) -> None:
+    import wave
+
+    from roon_companion.lyrics_db import CompanionDB
+
+    album_dir = tmp_path / "nas" / "Dire Straits" / "Money For Nothing"
+    album_dir.mkdir(parents=True)
+    live_path = album_dir / "01. Sultans of Swing.wav"
+    with wave.open(str(live_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(8000)
+        wav_file.writeframes(b"\x00\x00" * (8000 * 2))
+
+    old_cached_path = album_dir / "01. Sultans of Swing.flac"
+    assert not old_cached_path.exists()
+
+    db = CompanionDB(str(tmp_path / "companion.db"), music_root=str(tmp_path / "nas"))
+    with db._lock, db._conn() as conn:
+        conn.execute(
+            """INSERT INTO tracks_index
+               (norm_title, norm_artist, norm_album, title, artist, album, genre, path, duration_sec)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (
+                "sultansofswing",
+                "direstraits",
+                "moneyfornothing",
+                "Sultans of Swing",
+                "Dire Straits",
+                "Money For Nothing",
+                "Rock",
+                str(old_cached_path),
+                cached_duration,
+            ),
+        )
+
+    tracks = [{"title": "1. Sultans of Swing", "subtitle": "Dire Straits"}]
+    first = db.enrich_album_tracks("Money For Nothing", tracks, album_artist="Dire Straits")
+    assert first["tracks"][0]["duration_sec"] == 2
+    assert first["tracks"][0]["duration_text"] == "0:02"
+    assert first["total_duration_sec"] == 2
+
+    with db._lock, db._conn() as conn:
+        healed = conn.execute(
+            "SELECT path, duration_sec, genre FROM tracks_index WHERE norm_title=? AND norm_album=?",
+            ("sultansofswing", "moneyfornothing"),
+        ).fetchall()
+    assert len(healed) == 1
+    healed = healed[0]
+    assert healed["path"] == str(live_path)
+    assert healed["duration_sec"] == 2
+    assert healed["genre"] == "Rock"
+
+    # The repaired duration remains usable from SQLite even after the live file is unavailable.
+    live_path.unlink()
+    second = db.enrich_album_tracks("Money For Nothing", tracks, album_artist="Dire Straits")
+    assert second["tracks"][0]["duration_sec"] == 2
+    assert second["total_duration_sec"] == 2
