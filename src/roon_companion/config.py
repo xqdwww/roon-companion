@@ -26,9 +26,15 @@ class Config:
     hall_acoustic: Path | None = None
     access_token: str = ""
     allow_lan_no_auth: bool = False
+    settings_readonly: bool = False
+    allow_lan_settings_write: bool = False
+    ai_provider: str = ""
     ai_base_url: str = ""
     ai_api_key: str = ""
     ai_model: str = "gpt-4o-mini"
+    music_provider: str = "apple_music"
+    music_country: str = "US"
+    music_open_mode: str = "web"
     live_radio_config: Path | None = None
 
     def validate(self) -> None:
@@ -114,10 +120,38 @@ def load_config(path: Path | None = None) -> Config:
             pick("ROON_ALLOW_LAN_NO_AUTH", "allow_lan_no_auth", False),
             "ROON_ALLOW_LAN_NO_AUTH",
         ),
+        settings_readonly=boolean(
+            pick("ROON_SETTINGS_READONLY", "settings_readonly", False),
+            "ROON_SETTINGS_READONLY",
+        ),
+        allow_lan_settings_write=boolean(
+            pick("ROON_ALLOW_LAN_SETTINGS_WRITE", "allow_lan_settings_write", False),
+            "ROON_ALLOW_LAN_SETTINGS_WRITE",
+        ),
+        ai_provider=str(pick("AI_PROVIDER", "ai_provider", "")).strip().lower(),
         ai_base_url=str(pick("AI_BASE_URL", "ai_base_url", "")).strip(),
         ai_api_key=str(pick("AI_API_KEY", "ai_api_key", "")).strip(),
         ai_model=str(pick("AI_MODEL", "ai_model", "gpt-4o-mini")).strip() or "gpt-4o-mini",
+        music_provider=str(pick("ROON_MUSIC_PROVIDER", "music_provider", "apple_music")).strip().lower() or "apple_music",
+        music_country=str(pick("ROON_MUSIC_COUNTRY", "music_country", "US")).strip().upper() or "US",
+        music_open_mode=str(pick("ROON_MUSIC_OPEN_MODE", "music_open_mode", "web")).strip().lower() or "web",
         live_radio_config=optional_path(pick("ROON_LIVE_RADIO_CONFIG", "live_radio_config", None)),
     )
     cfg.validate()
     return cfg
+
+
+def env_locked_settings() -> set[str]:
+    """Return dotted setting keys explicitly pinned via environment variables."""
+    mapping = {
+        "AI_PROVIDER": "ai.provider",
+        "AI_BASE_URL": "ai.base_url",
+        "AI_API_KEY": "ai.api_key",
+        "AI_MODEL": "ai.model",
+        "ROON_MUSIC_PROVIDER": "music.provider",
+        "ROON_MUSIC_COUNTRY": "music.country",
+        "ROON_MUSIC_OPEN_MODE": "music.open_mode",
+        "ROON_DEFAULT_ZONE": "playback.default_zone",
+        "ROON_MAX_VOLUME": "playback.max_volume",
+    }
+    return {dotted for env_k, dotted in mapping.items() if os.environ.get(env_k, "").strip() != ""}

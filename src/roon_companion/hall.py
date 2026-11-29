@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, StrictStr
 
-from .companion_features import call_openai_compat
+from .companion_features import call_openai_compat, is_ai_enabled
 from .config import Config
 
 _ALLOWED_GENRES = frozenset({"Classical", "Jazz"})
@@ -296,8 +296,10 @@ def _format_mmss(total_seconds: int) -> str:
     return f"{mins}:{secs:02d}"
 
 
-def _build_compare_summary(selected: list[_Album], config: Config | None = None) -> dict[str, object]:
-    """Build side-by-side comparison card with optional OpenAI-compatible AI notes and local fallback."""
+def _build_compare_summary(
+    selected: list[_Album], config: Config | None = None, settings_mgr: object | None = None
+) -> dict[str, object]:
+    """Build side-by-side comparison card with optional multi-provider AI notes and local fallback."""
     rows = []
     for alb in selected:
         dur = alb.total_seconds
@@ -317,7 +319,7 @@ def _build_compare_summary(selected: list[_Album], config: Config | None = None)
 
     ai_used = False
     verdict = ""
-    if config and config.ai_base_url:
+    if is_ai_enabled(config, settings_mgr):
         brief = "\n".join(
             f"- 《{r['title']}》 | {r['artist']} | {r['genre']} | {r['year'] or '年份未知'} | {r['track_count']} 轨 / {r['duration_label']}"
             for r in rows
@@ -327,7 +329,9 @@ def _build_compare_summary(selected: list[_Album], config: Config | None = None)
             "用简洁中文分两点说明：1) 演绎阵容、年代与曲目规模差异；2) 分别适合什么聆听心境。"
             f"不要编造未给出的录音室细节。\n{brief}"
         )
-        ai_txt, ai_src = call_openai_compat(config, prompt, max_tokens=320, timeout=10)
+        ai_txt, ai_src = call_openai_compat(
+            config, prompt, max_tokens=320, timeout=10, settings_mgr=settings_mgr
+        )
         if ai_txt and ai_src == "ai":
             verdict = ai_txt
             ai_used = True
@@ -370,7 +374,12 @@ def _pack_plan(pool: list[_Album], target_sec: int, prefer_genre: str = "") -> l
 
 
 def _build_dual_plans(
-    albums: tuple[_Album, ...], mood: str, minutes: int, genre: str, config: Config | None = None
+    albums: tuple[_Album, ...],
+    mood: str,
+    minutes: int,
+    genre: str,
+    config: Config | None = None,
+    settings_mgr: object | None = None,
 ) -> dict[str, object]:
     pool = [a for a in albums if genre == "all" or a.genre.lower() == genre.lower()]
     if not pool:
@@ -431,7 +440,7 @@ def _build_dual_plans(
 
     note = ""
     ai_used = False
-    if config and config.ai_base_url:
+    if is_ai_enabled(config, settings_mgr):
         a_names = "、".join(a.title for a in plan_a_items)
         b_names = "、".join(a.title for a in plan_b_items)
         prompt = (
@@ -439,7 +448,9 @@ def _build_dual_plans(
             f"方案 A：{a_names}\n方案 B：{b_names}\n"
             "请用两句简洁中文点评两套整作方案的差异与选听建议。"
         )
-        ai_txt, ai_src = call_openai_compat(config, prompt, max_tokens=200, timeout=10)
+        ai_txt, ai_src = call_openai_compat(
+            config, prompt, max_tokens=200, timeout=10, settings_mgr=settings_mgr
+        )
         if ai_txt and ai_src == "ai":
             note = ai_txt
             ai_used = True
@@ -1035,6 +1046,7 @@ def create_hall_router(
     play_album: Callable[[str, str], bool],
     *,
     config: Config | None = None,
+    settings_mgr: object | None = None,
 ) -> APIRouter:
     """Create the optional concert-hall API and native HTML view."""
 
@@ -1061,7 +1073,7 @@ def create_hall_router(
         selected = [albums_by_id[aid] for aid in request.album_ids if aid in albums_by_id]
         if len(selected) < 2:
             raise HTTPException(status_code=400, detail="Select at least two known albums")
-        return _build_compare_summary(selected, config=config)
+        return _build_compare_summary(selected, config=config, settings_mgr=settings_mgr)
 
     @router.post("/api/ai/curate-dual")
     def curate_dual(request: _CurateDualRequest) -> dict[str, object]:
@@ -1071,6 +1083,7 @@ def create_hall_router(
             minutes=request.minutes,
             genre=request.genre,
             config=config,
+            settings_mgr=settings_mgr,
         )
 
     @router.post("/api/ai/swap-unit")

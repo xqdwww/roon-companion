@@ -90,6 +90,7 @@ class TasteAnalyzerEngine:
         self.db = db
         self.bridge = bridge
         self.smart_radio = smart_radio
+        self.settings_getter = None
         self._lock = threading.Lock()
         self._refreshing = False
         self._state_dir = str(state_dir or os.path.dirname(db.db_path))
@@ -247,6 +248,18 @@ class TasteAnalyzerEngine:
 
         # Phase A: For each seed artist, explore diverse related artists -> studio albums (capped per seed!)
         per_seed_cap = max(1, min(2, limit // max(1, min(4, len(seeds)))))
+        discovery_on = True
+        pref_country = ""
+        try:
+            if callable(self.settings_getter):
+                s = self.settings_getter() or {}
+                discovery_on = bool((s.get("online") or {}).get("discovery_enabled", True))
+                pref_country = str((s.get("music") or {}).get("country") or "").strip().lower()
+        except Exception:
+            pass
+        if not discovery_on:
+            return []
+
         for seed in seeds:
             if len(recs) >= limit:
                 break
@@ -254,7 +267,7 @@ class TasteAnalyzerEngine:
             s_art = seed["artist"]
             s_reason = seed["reason"]
             s_tag = seed["tag"]
-            s_country = seed.get("country", "us")
+            s_country = seed.get("country") or pref_country or "us"
 
             def _seed_done() -> bool:
                 return len(recs) >= limit or (len(recs) - seed_start_cnt) >= per_seed_cap

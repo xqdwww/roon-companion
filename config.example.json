@@ -9,11 +9,17 @@
   "default_zone": "",
   "max_volume": 80,
   "allow_lan_no_auth": false,
+  "settings_readonly": false,
+  "allow_lan_settings_write": false,
   "hall_enabled": false,
   "hall_catalogue": null,
   "hall_guides": null,
   "hall_work_notes": null,
+  "ai_provider": "none",
   "ai_base_url": "",
   "ai_api_key": "",
-  "ai_model": "gpt-4o-mini"
+  "ai_model": "gpt-4o-mini",
+  "music_provider": "apple_music",
+  "music_country": "US",
+  "music_open_mode": "web"
 }

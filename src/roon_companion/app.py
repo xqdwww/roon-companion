@@ -16,7 +16,6 @@ import socket
 import tempfile
 import threading
 import time
-import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Thread
@@ -24,19 +23,26 @@ from typing import Optional
 from urllib.request import urlopen
 
 import qrcode
-import requests
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
+from .ai_client import list_ai_presets, reset_ai_circuit, test_ai_connection
 from .bridge import MOOD_SCENES, RoonBridge
 from .classical_search import classical_index
 from .companion_features import CompanionFeaturesEngine
-from .config import Config, load_config
+from .config import Config, env_locked_settings, load_config
 from .daily_album import DailyAlbumCurator
 from .lyrics_db import CompanionDB, norm_key
+from .music_catalog import (
+    get_music_provider_meta,
+    list_music_presets,
+    search_music_catalog,
+    test_music_catalog,
+)
 from .radio_playlists import NATIVE_STATIONS, NativeRadioManager
+from .settings_manager import SettingsManager, SettingsValidationError
 from .smart_radio import SmartRadioEngine
 from .taste_analyzer import TasteAnalyzerEngine
 
@@ -238,63 +244,6 @@ def _genre_matches_profile(target_genre: str, prof: dict) -> bool:
     return True
 
 
-def _search_public_catalog(q: str, limit: int = 8) -> dict:
-    """Public iTunes Search API lookup for songs and albums (no private desktop app dependency)."""
-    clean = (q or "").strip()
-    lim = max(1, min(15, int(limit or 8)))
-    web_url = "https://music.apple.com/search?term=" + urllib.parse.quote(clean)
-    if not clean:
-        return {"songs": [], "albums": [], "search_web_url": web_url}
-    songs: list[dict] = []
-    albums: list[dict] = []
-    try:
-        r_s = requests.get(
-            "https://itunes.apple.com/search",
-            params={"term": clean, "media": "music", "entity": "song", "limit": lim},
-            timeout=6,
-        )
-        if r_s.ok:
-            for item in (r_s.json() or {}).get("results") or []:
-                songs.append(
-                    {
-                        "id": str(item.get("trackId") or ""),
-                        "title": item.get("trackName") or "",
-                        "artist": item.get("artistName") or "",
-                        "album": item.get("collectionName") or "",
-                        "album_id": str(item.get("collectionId") or ""),
-                        "duration_sec": int((item.get("trackTimeMillis") or 0) / 1000),
-                        "cover_url": item.get("artworkUrl100") or "",
-                        "web_url": item.get("trackViewUrl") or web_url,
-                        "album_web_url": item.get("collectionViewUrl") or web_url,
-                    }
-                )
-    except Exception:
-        pass
-    try:
-        r_a = requests.get(
-            "https://itunes.apple.com/search",
-            params={"term": clean, "media": "music", "entity": "album", "limit": lim},
-            timeout=6,
-        )
-        if r_a.ok:
-            for item in (r_a.json() or {}).get("results") or []:
-                rel = str(item.get("releaseDate") or "")[:4]
-                albums.append(
-                    {
-                        "id": str(item.get("collectionId") or ""),
-                        "album": item.get("collectionName") or "",
-                        "artist": item.get("artistName") or "",
-                        "year": rel,
-                        "size": int(item.get("trackCount") or 0),
-                        "cover_url": item.get("artworkUrl100") or "",
-                        "web_url": item.get("collectionViewUrl") or web_url,
-                    }
-                )
-    except Exception:
-        pass
-    return {"songs": songs, "albums": albums, "search_web_url": web_url}
-
-
 def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -> FastAPI:
     cfg = config or load_config()
     cfg.validate()
@@ -349,16 +298,82 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     )
     daily_curator = DailyAlbumCurator(db, player, smart_radio, state_dir=state_dir_str)
     taste_analyzer = TasteAnalyzerEngine(db, player, smart_radio, state_dir=state_dir_str)
+
+    is_loopback = cfg.bind in {"127.0.0.1", "::1", "localhost"}
+    lan_sensitive_locked = (
+        not is_loopback
+        and cfg.allow_lan_no_auth
+        and not cfg.access_token
+        and not cfg.allow_lan_settings_write
+    )
+    init_ai_prov = cfg.ai_provider or ("openai_compat" if cfg.ai_base_url else "none")
+    init_ai_enabled = bool(init_ai_prov != "none" and (cfg.ai_base_url or cfg.ai_provider))
+    settings_mgr = SettingsManager(
+        state_dir_str,
+        bootstrap={
+            "ai": {
+                "enabled": init_ai_enabled,
+                "provider": init_ai_prov,
+                "base_url": cfg.ai_base_url,
+                "api_key": cfg.ai_api_key,
+                "model": cfg.ai_model or "gpt-4o-mini",
+                "timeout_sec": 12,
+            },
+            "music": {
+                "provider": cfg.music_provider or "apple_music",
+                "country": cfg.music_country or "US",
+                "open_mode": cfg.music_open_mode or "web",
+            },
+            "playback": {
+                "default_zone": cfg.default_zone,
+                "max_volume": cfg.max_volume,
+                "auto_radio_enabled": bool(getattr(player, "auto_radio_enabled", True)),
+                "playlist_rotation_days": int(getattr(player, "playlist_rotation_days", 7)),
+                "playlist_random_start": bool(getattr(player, "playlist_random_start", True)),
+                "taste_interval_hours": int(getattr(taste_analyzer, "interval_hours", 72) or 72),
+            },
+        },
+        env_locks=env_locked_settings(),
+        settings_readonly=cfg.settings_readonly,
+        lan_sensitive_locked=lan_sensitive_locked,
+        hard_max_volume=cfg.max_volume,
+        allow_antigravity_local=False,
+        legacy_db=db,
+    )
+    db.settings_getter = settings_mgr.get_effective
+    daily_curator.settings_getter = settings_mgr.get_effective
+    taste_analyzer.settings_getter = settings_mgr.get_effective
+
     features = CompanionFeaturesEngine(
         cfg,
         db,
         player,
         smart_radio,
         taste_analyzer,
+        settings_mgr=settings_mgr,
     )
     if isinstance(player, RoonBridge):
         player.radio_mgr = radio_mgr
         player.smart_radio = smart_radio
+
+    def _apply_playback_settings_to_runtime() -> None:
+        pb = settings_mgr.get_playback()
+        if hasattr(player, "auto_radio_enabled"):
+            player.auto_radio_enabled = bool(pb.get("auto_radio_enabled", True))
+        db.set_setting("auto_radio_enabled", bool(pb.get("auto_radio_enabled", True)))
+        rd = max(1, min(30, int(pb.get("playlist_rotation_days", 7))))
+        if hasattr(player, "playlist_rotation_days"):
+            player.playlist_rotation_days = rd
+        db.set_setting("playlist_rotation_days", rd)
+        rs = bool(pb.get("playlist_random_start", True))
+        if hasattr(player, "playlist_random_start"):
+            player.playlist_random_start = rs
+        db.set_setting("playlist_random_start", rs)
+        ti = int(pb.get("taste_interval_hours", 72))
+        if hasattr(taste_analyzer, "set_interval_hours"):
+            taste_analyzer.set_interval_hours(ti)
+
+    _apply_playback_settings_to_runtime()
 
     def _albums_cache() -> list[dict]:
         return list(getattr(player, "albums_cache", []) or [])
@@ -718,6 +733,12 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/info")
     def api_info():
         ip = _get_lan_ip(cfg.bind)
+        ai_cfg = settings_mgr.get_ai()
+        m_cfg = settings_mgr.get_music()
+        pb_cfg = settings_mgr.get_playback()
+        m_meta = get_music_provider_meta(m_cfg.get("provider", "apple_music"))
+        ai_presets = {p["id"]: p for p in list_ai_presets(include_local=False)}
+        ai_p = ai_presets.get(ai_cfg.get("provider", "none"), {})
         return {
             "lan_url": f"http://{ip}:{cfg.port}",
             "display_url": f"http://{ip}:{cfg.port}/display",
@@ -729,6 +750,24 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             "albums_count": len(_albums_cache()),
             "composers_count": len(_composers_cache()),
             "tracks_count": db.indexed_count,
+            "default_zone": pb_cfg.get("default_zone", ""),
+            "max_volume": int(pb_cfg.get("max_volume", cfg.max_volume)),
+            "settings_readonly": settings_mgr.settings_readonly,
+            "lan_sensitive_locked": settings_mgr.lan_sensitive_locked,
+            "ai_status": {
+                "enabled": bool(ai_cfg.get("enabled") and ai_cfg.get("provider") != "none"),
+                "provider": ai_cfg.get("provider", "none"),
+                "label": ai_p.get("label", ai_cfg.get("provider", "none")),
+                "model": ai_cfg.get("model", ""),
+            },
+            "music_provider": {
+                "provider": m_meta["id"],
+                "label": m_meta["label"],
+                "short_label": m_meta["short_label"],
+                "country": m_cfg.get("country", "US"),
+                "open_mode": m_cfg.get("open_mode", "web"),
+                "supports_app_uri": bool(m_meta.get("supports_app_uri")),
+            },
         }
 
     @app.get("/api/lyrics")
@@ -746,8 +785,9 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     @app.post("/api/volume")
     def api_volume(body: VolumeBody):
+        eff_max_vol = min(cfg.max_volume, int(settings_mgr.get_playback().get("max_volume", cfg.max_volume)))
         if body.percent is not None:
-            if body.percent > cfg.max_volume:
+            if body.percent > eff_max_vol:
                 raise HTTPException(400, "Configured volume limit exceeded")
             if not player.volume(body.output_id, body.percent):
                 raise HTTPException(404, "Output unavailable or has fixed volume")
@@ -756,7 +796,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         if hasattr(player, "set_volume"):
             out_v = player.set_volume(body.output_id, val, body.method)
             return {"ok": out_v is not None, "volume": out_v}
-        if int(val) > cfg.max_volume:
+        if int(val) > eff_max_vol:
             raise HTTPException(400, "Configured volume limit exceeded")
         ok = player.volume(body.output_id, int(val))
         return {"ok": ok, "volume": int(val) if ok else None}
@@ -821,6 +861,10 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         if not hasattr(player, "set_auto_radio"):
             return {"ok": False}
         val = player.set_auto_radio(bool(b.get("enabled", True)))
+        try:
+            settings_mgr.update({"playback": {"auto_radio_enabled": bool(val)}})
+        except SettingsValidationError:
+            pass
         return {"ok": True, "auto_radio_enabled": val}
 
     # --- Radio, Moods, DJ & Playlists ---
@@ -1027,6 +1071,10 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     async def api_taste_config(req: Request):
         b = await req.json()
         h = taste_analyzer.set_interval_hours(int(b.get("interval_hours", 72)))
+        try:
+            settings_mgr.update({"playback": {"taste_interval_hours": int(h)}})
+        except SettingsValidationError:
+            pass
         return {"ok": True, "interval_hours": h}
 
     @app.post("/api/taste/dismiss")
@@ -1354,11 +1402,139 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             db.rebuild_index_background(force=True)
         return {"ok": True}
 
-    # --- Public Catalog Search (replaces private desktop app links) ---
-    @app.get("/api/catalog/search")
-    async def api_catalog_search(q: str = "", limit: int = 8):
+    # --- Unified Settings Center & Multi-Platform Music Catalog ---
+    def _build_settings_response() -> dict:
+        pub = settings_mgr.get_public_snapshot()
+        zones_list = []
+        try:
+            st = player.state()
+            for z in st.get("zones") or []:
+                zones_list.append(
+                    {"zone_id": z.get("zone_id") or z.get("id") or "", "name": z.get("name", "")}
+                )
+        except Exception:
+            pass
+        if is_loopback:
+            auth_mode = "仅本机回环（127.0.0.1）"
+        elif cfg.access_token:
+            auth_mode = "局域网令牌鉴权（Bearer Token）"
+        else:
+            auth_mode = "局域网免鉴权（敏感接口已受保护）" if lan_sensitive_locked else "局域网免鉴权（已显式允许写入）"
+        pub["presets"] = {
+            "ai_providers": list_ai_presets(include_local=False),
+            "music_providers": list_music_presets(),
+            "countries": [
+                {"code": "US", "label": "United States (US)"},
+                {"code": "CN", "label": "中国大陆 (CN)"},
+                {"code": "JP", "label": "Japan (JP)"},
+                {"code": "HK", "label": "Hong Kong (HK)"},
+                {"code": "TW", "label": "Taiwan (TW)"},
+                {"code": "GB", "label": "United Kingdom (GB)"},
+                {"code": "DE", "label": "Germany (DE)"},
+                {"code": "FR", "label": "France (FR)"},
+            ],
+        }
+        pub["system"] = {
+            "roon_connected": bool(getattr(player, "connected", False)),
+            "roon_core": f"{cfg.roon_host}:{cfg.roon_port}" if cfg.roon_host else "自动发现 / 未配置",
+            "bind": f"{cfg.bind}:{cfg.port}",
+            "auth_mode": auth_mode,
+            "music_root_mounted": bool(cfg.music_root and cfg.music_root.is_dir()),
+            "music_zones": list(music_zones),
+            "hall_enabled": bool(cfg.hall_enabled),
+            "indexed_tracks": int(db.indexed_count or 0),
+            "albums_count": len(_albums_cache()),
+            "zones": zones_list,
+        }
+        return pub
+
+    @app.get("/api/settings")
+    def api_get_settings():
+        return _build_settings_response()
+
+    @app.api_route("/api/settings", methods=["PATCH", "POST"])
+    async def api_update_settings(req: Request):
+        try:
+            body = await req.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "无效的 JSON 请求体"}, status_code=400)
+        try:
+            settings_mgr.update(body)
+            _apply_playback_settings_to_runtime()
+            reset_ai_circuit()
+            resp = _build_settings_response()
+            resp["ok"] = True
+            return resp
+        except SettingsValidationError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=exc.status_code)
+
+    @app.post("/api/settings/test-ai")
+    async def api_test_ai_settings(req: Request):
+        try:
+            body = await req.json()
+        except Exception:
+            body = {}
+        draft = (
+            body.get("ai")
+            if isinstance(body, dict) and isinstance(body.get("ai"), dict)
+            else (body if isinstance(body, dict) else {})
+        )
+        try:
+            resolved = settings_mgr.resolve_ai_draft(draft)
+        except SettingsValidationError as exc:
+            return JSONResponse(
+                {"ok": False, "error": str(exc), "message": str(exc)},
+                status_code=exc.status_code,
+            )
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, _search_public_catalog, q, limit)
+        return await loop.run_in_executor(None, test_ai_connection, resolved)
+
+    @app.post("/api/settings/test-music")
+    async def api_test_music_settings(req: Request):
+        try:
+            body = await req.json()
+        except Exception:
+            body = {}
+        draft = (
+            body.get("music")
+            if isinstance(body, dict) and isinstance(body.get("music"), dict)
+            else (body if isinstance(body, dict) else {})
+        )
+        try:
+            resolved = settings_mgr.resolve_music_draft(draft)
+        except SettingsValidationError as exc:
+            return JSONResponse(
+                {"ok": False, "error": str(exc), "message": str(exc)},
+                status_code=exc.status_code,
+            )
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, test_music_catalog, resolved)
+
+    @app.post("/api/settings/reset")
+    def api_reset_settings():
+        try:
+            settings_mgr.reset_runtime()
+            _apply_playback_settings_to_runtime()
+            reset_ai_circuit()
+            resp = _build_settings_response()
+            resp["ok"] = True
+            return resp
+        except SettingsValidationError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=exc.status_code)
+
+    @app.post("/api/settings/clear_lyrics_cache")
+    def api_clear_lyrics_cache():
+        removed = db.clear_lyrics_cache()
+        return {"ok": True, "removed": removed, "message": f"已清空 {removed} 条在线歌词缓存"}
+
+    @app.get("/api/catalog/search")
+    async def api_catalog_search(q: str = "", limit: int = 8, provider: str = ""):
+        loop = asyncio.get_running_loop()
+        m_cfg = settings_mgr.get_music()
+        return await loop.run_in_executor(
+            None,
+            lambda: search_music_catalog(m_cfg, q, limit=limit, provider_override=provider),
+        )
 
     # --- Sleep Timer, Alarms, Stats, Favorites ---
     @app.post("/api/sleep")
@@ -1619,7 +1795,12 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         from .hall import create_hall_router
 
         app.include_router(
-            create_hall_router(cfg.hall_catalogue, player.play_album, config=cfg)
+            create_hall_router(
+                cfg.hall_catalogue,
+                player.play_album,
+                config=cfg,
+                settings_mgr=settings_mgr,
+            )
         )
 
     return app

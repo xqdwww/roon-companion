@@ -308,6 +308,92 @@ button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset
   margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);
 }
 .dj-modal-tip { font-size: 11.5px; color: var(--muted); }
+/* Settings Center Modal & Compact Tab 5 Summary Card */
+.mine-set-card {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px; margin-bottom: 13px;
+}
+.mine-set-info { flex: 1; min-width: 0; margin-right: 10px; }
+.mine-set-title { font-size: 14px; font-weight: 700; color: var(--text); }
+.mine-set-sub {
+  font-size: 11.5px; color: var(--muted); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.set-modal { max-height: 88vh; max-height: 88dvh; }
+.set-tabs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+  padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.06);
+  border: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0;
+}
+.set-tabs button {
+  height: 34px; border-radius: 9px; border: none; background: transparent;
+  color: var(--muted); font-size: 12.5px; font-weight: 700; cursor: pointer;
+  padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: all 0.15s;
+}
+.set-tabs button.active { background: var(--gold); color: #12100a; }
+.set-scroll { flex: 1; overflow-y: auto; padding-right: 2px; min-height: 220px; }
+.set-pane { display: none; }
+.set-pane.active { display: block; }
+.set-group {
+  padding: 12px 13px; border-radius: 14px; margin-bottom: 10px;
+  background: rgba(255,255,255,0.035); border: 1px solid var(--border);
+}
+.set-group-title {
+  font-size: 12px; font-weight: 800; color: var(--gold); letter-spacing: 0.2px; margin-bottom: 10px;
+}
+.set-row { margin-bottom: 10px; }
+.set-row:last-child { margin-bottom: 0; }
+.set-label-line {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;
+}
+.set-label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.set-hint { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+.set-grid-2 { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 520px) {
+  .set-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.set-switch-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 0; border-bottom: 1px solid var(--border);
+}
+.set-switch-row:last-child { border-bottom: none; padding-bottom: 0; }
+.set-switch-row > div { flex: 1; min-width: 0; margin-right: 12px; }
+.set-key-row { display: flex; align-items: center; }
+.set-key-row .text-in { flex: 1; min-width: 0; height: 38px; font-size: 13px; }
+.set-key-row .btn { flex-shrink: 0; margin-left: 6px; height: 38px; }
+.set-lock-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
+  background: rgba(255,255,255,0.08); color: var(--muted); border: 1px solid var(--border);
+}
+.set-status-box {
+  display: none; margin-top: 8px; padding: 8px 11px; border-radius: 10px;
+  font-size: 12px; line-height: 1.45; border: 1px solid var(--border);
+  background: rgba(255,255,255,0.04); color: var(--text);
+}
+.set-status-box.show { display: block; }
+.set-status-box.ok { background: rgba(48,209,88,0.12); border-color: rgba(48,209,88,0.34); color: #30d158; }
+.set-status-box.err { background: rgba(255,69,58,0.12); border-color: rgba(255,69,58,0.34); color: #ff6961; }
+.set-foot {
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.set-foot-acts { display: flex; align-items: center; }
+.set-foot-acts > * + * { margin-left: 8px; }
+.set-sys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.set-maint-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+/* Online Catalog Modal Quick Provider Switcher */
+.ne-prov-bar { display: flex; flex-wrap: wrap; margin-bottom: 8px; margin-right: -6px; }
+.ne-prov-pill {
+  padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+  color: var(--muted); cursor: pointer; margin: 0 6px 6px 0; touch-action: manipulation;
+}
+.ne-prov-pill.active {
+  background: var(--gold-dim); border-color: rgba(229,190,103,0.52); color: var(--gold);
+}
+.ne-res-acts { display: flex; align-items: center; flex-shrink: 0; }
+.ne-res-acts > * + * { margin-left: 6px; }
 /* Specs, Booklets, Trail, Clues, Bookmarks, Radio Preview */
 .spec-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
@@ -1568,8 +1654,28 @@ html[data-theme="light"] .dj-launch-btn:hover {
 html[data-theme="light"] .dj-kbd-hint {
   background: rgba(0,0,0,0.06); border-color: rgba(0,0,0,0.10); color: rgba(29,29,31,0.52);
 }
+html[data-theme="light"] .set-tabs {
+  background: rgba(0,0,0,0.05); border-color: rgba(0,0,0,0.08);
+}
+html[data-theme="light"] .set-tabs button.active { background: var(--gold); color: #ffffff; }
+html[data-theme="light"] .set-group {
+  background: #f5f4f0; border-color: rgba(0,0,0,0.08);
+}
+html[data-theme="light"] .set-status-box.ok {
+  background: rgba(36,138,61,0.10); border-color: rgba(36,138,61,0.32); color: #1d7031;
+}
+html[data-theme="light"] .set-status-box.err {
+  background: rgba(215,0,21,0.08); border-color: rgba(215,0,21,0.28); color: #c4121f;
+}
+html[data-theme="light"] .ne-prov-pill {
+  background: rgba(0,0,0,0.045); border-color: rgba(0,0,0,0.09); color: var(--muted);
+}
+html[data-theme="light"] .ne-prov-pill.active {
+  background: rgba(154,104,14,0.14); border-color: rgba(154,104,14,0.42); color: #8c5c0c;
+}
 html[data-theme="light"] .tr-row { border-bottom-color: rgba(0,0,0,0.06); }
 html[data-theme="light"] .switch { background: rgba(0,0,0,0.18); }
+html[data-theme="light"] .switch.on { background: var(--gold); }
 html[data-theme="light"] #toast {
   background: rgba(29,29,31,0.92); color: #ffffff; border-color: rgba(255,255,255,0.16);
 }
@@ -1613,6 +1719,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
     <button id="btnWake" class="top-btn ipad-only" onclick="toggleWakeLock()" title="防止 iPad 自动息屏">常亮</button>
     <button id="btnDim" class="top-btn ipad-only" onclick="cycleDim()" title="夜间降亮">护眼</button>
     <button class="top-btn" onclick="doTransfer()" title="切换播放区域">⇄ 接力</button>
+    <button id="btnTopSettings" class="top-btn" onclick="openSettingsModal()" title="AI 接口、网络音乐库与系统设置" aria-label="系统设置">⚙ 设置</button>
   </header>
 
   <!-- TAB 1: NOW PLAYING -->
@@ -1932,6 +2039,14 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           <div id="guardSliders"></div>
         </div>
 
+        <div id="mineSettingsCard" class="card mine-set-card">
+          <div class="mine-set-info">
+            <div class="mine-set-title">服务与接口设置</div>
+            <div id="mineSettingsSub" class="mine-set-sub">AI 接口 · 网络音乐库 · 主题与电台偏好</div>
+          </div>
+          <button type="button" class="btn sm gold" style="flex-shrink:0" onclick="openSettingsModal()">⚙ 配置</button>
+        </div>
+
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:0">
           <button class="btn danger" style="height:44px;font-size:13px" onclick="doPauseAll()">暂停全部区域</button>
           <button class="btn" style="height:44px;font-size:13px" onclick="refreshLib()">刷新曲库索引</button>
@@ -2063,13 +2178,17 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
   </div>
 </div>
 
-<!-- Public Music Catalog Search Sheet -->
+<!-- Multi-Platform Online Music Catalog Search Sheet -->
 <div id="neSearchSheetBg" class="sheet-bg" onclick="if(event.target===this)closeNeSearchSheet()">
   <div class="sheet" style="max-height:86dvh">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-      <div style="font-size:17px;font-weight:700">在线曲库查找</div>
-      <button class="btn sm sheet-close-btn" onclick="closeNeSearchSheet()">✕</button>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div id="neModalTitle" style="font-size:17px;font-weight:700">在线曲库查找</div>
+      <div style="display:flex;align-items:center">
+        <button type="button" class="btn sm" style="margin-right:6px;font-size:11.5px;padding:4px 9px" onclick="closeNeSearchSheet();openSettingsModal('music')">⚙ 曲库设置</button>
+        <button class="btn sm sheet-close-btn" onclick="closeNeSearchSheet()">✕</button>
+      </div>
     </div>
+    <div id="neProvBar" class="ne-prov-bar"></div>
     <div class="dj-row" style="margin-bottom:10px">
       <input id="neModalInput" class="text-in" style="height:40px;font-size:14px" placeholder="歌名 / 歌手 / 专辑..." onkeydown="if(event.key==='Enter')runNeModalSearch()">
       <button class="btn sm gold" style="min-height:40px;padding:0 16px" onclick="runNeModalSearch()">查找</button>
@@ -2079,7 +2198,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button id="neTabAlbums" onclick="setNeModalTab('albums')">专辑</button>
     </div>
     <div id="neModalStatus" style="font-size:12px;color:var(--muted);margin-bottom:6px"></div>
-    <div id="neModalBody" class="sheet-tracks" style="max-height:56dvh"></div>
+    <div id="neModalBody" class="sheet-tracks" style="max-height:52dvh"></div>
   </div>
 </div>
 
@@ -2126,6 +2245,249 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
     <div class="dj-modal-foot">
       <span class="dj-modal-tip">回车立即播放 · Esc 关闭</span>
       <button type="button" class="btn sm gold" onclick="closeDjModal();playRandomAlbum()">🎲 随机整专</button>
+    </div>
+  </div>
+</div>
+
+<!-- Unified v1.0 Settings Center Modal (4 Tabs: AI / Music Library / Playback & Appearance / System) -->
+<div id="settingsSheetBg" class="sheet-bg" onclick="if(event.target===this)closeSettingsModal()">
+  <div class="sheet set-modal" style="max-width:700px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-shrink:0">
+      <div>
+        <div style="font-size:17px;font-weight:800">系统与接口设置</div>
+        <div id="setTopSub" style="font-size:11.5px;color:var(--muted);margin-top:2px">运行配置即时生效，无需重启服务</div>
+      </div>
+      <button type="button" class="btn sm sheet-close-btn" onclick="closeSettingsModal()" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="set-tabs">
+      <button type="button" id="setTabAi" class="active" onclick="setSettingsTab('ai')">AI 接口</button>
+      <button type="button" id="setTabMusic" onclick="setSettingsTab('music')">网络曲库</button>
+      <button type="button" id="setTabPlay" onclick="setSettingsTab('playback')">播放与外观</button>
+      <button type="button" id="setTabSys" onclick="setSettingsTab('system')">系统状态</button>
+    </div>
+
+    <div class="set-scroll">
+      <!-- TAB 1: AI PROVIDER -->
+      <div id="setPaneAi" class="set-pane active">
+        <div class="set-group">
+          <div class="set-group-title">统一 AI 导聆接口</div>
+          <div class="set-switch-row" style="padding-top:0">
+            <div>
+              <div class="set-label">启用 AI 导聆与漫游</div>
+              <div class="set-hint">用于馆藏三步漫游、本周三线索与音乐厅导聆；关闭后 100% 走本地规则</div>
+            </div>
+            <button type="button" id="setAiEnabled" class="switch" onclick="toggleSetSwitch('setAiEnabled')"></button>
+          </div>
+          <div class="set-grid-2" style="margin-top:10px">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">服务商预设</span><span id="setAiLockBadge" class="set-lock-tag" style="display:none"></span></div>
+              <select id="setAiProvider" class="sel-in" onchange="onSetAiProvChange()"></select>
+            </div>
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">模型名称</span></div>
+              <input id="setAiModel" class="text-in" style="height:38px;font-size:13px;width:100%" placeholder="如 gpt-4o-mini / claude-3-5-haiku-latest">
+            </div>
+          </div>
+          <div id="setAiUrlRow" class="set-row" style="margin-top:8px">
+            <div class="set-label-line"><span class="set-label">Base URL</span></div>
+            <input id="setAiBaseUrl" class="text-in" style="height:38px;font-size:13px;width:100%" placeholder="https://api.openai.com/v1">
+          </div>
+          <div id="setAiKeyRow" class="set-row" style="margin-top:8px">
+            <div class="set-label-line">
+              <span class="set-label">API Key</span>
+              <span id="setAiKeyStatus" class="set-hint" style="margin-top:0"></span>
+            </div>
+            <div class="set-key-row">
+              <input id="setAiApiKey" type="password" autocomplete="new-password" class="text-in" placeholder="留空表示保留已存密钥">
+              <button type="button" id="btnSetAiClearKey" class="btn sm" onclick="markClearSecret('ai')" style="display:none">清除</button>
+            </div>
+          </div>
+          <div class="set-grid-2" style="margin-top:8px">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">超时上限（秒）</span></div>
+              <input id="setAiTimeout" type="number" min="5" max="30" value="12" class="text-in" style="height:38px;font-size:13px;width:100%">
+            </div>
+            <div class="set-row" style="display:flex;align-items:flex-end">
+              <button type="button" id="btnTestAi" class="btn sm" style="height:38px;width:100%" onclick="testAiSettings()">⚡ 测试 AI 连通性</button>
+            </div>
+          </div>
+          <div id="setAiHint" class="set-hint"></div>
+          <div id="setAiTestBox" class="set-status-box"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: ONLINE MUSIC LIBRARY -->
+      <div id="setPaneMusic" class="set-pane">
+        <div class="set-group">
+          <div class="set-group-title">首选网络音乐库接口</div>
+          <div class="set-grid-2">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">音乐平台</span></div>
+              <select id="setMusicProvider" class="sel-in" onchange="onSetMusicProvChange()"></select>
+            </div>
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">点击打开方式</span></div>
+              <select id="setMusicOpenMode" class="sel-in">
+                <option value="web">网页直达（推荐 · 跨设备最稳）</option>
+                <option value="app_uri">唤起本机 App（如已安装客户端）</option>
+              </select>
+            </div>
+          </div>
+          <div id="setMusicCountryRow" class="set-row" style="margin-top:8px">
+            <div class="set-label-line"><span class="set-label">目录区服</span></div>
+            <select id="setMusicCountry" class="sel-in"></select>
+          </div>
+          <div id="setMusicApiRow" class="set-row" style="display:none;margin-top:8px">
+            <div class="set-label-line"><span class="set-label">自建搜索 API 地址（可选）</span></div>
+            <input id="setMusicApiBase" class="text-in" style="height:38px;font-size:13px;width:100%" placeholder="留空走内置公开搜索；可填自建 API 地址">
+          </div>
+          <div id="setMusicOauthRow" class="set-grid-2" style="display:none;margin-top:8px">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">Client ID（可选）</span></div>
+              <input id="setMusicClientId" class="text-in" style="height:38px;font-size:13px;width:100%" placeholder="填写可解锁原生站内直搜">
+            </div>
+            <div class="set-row">
+              <div class="set-label-line">
+                <span class="set-label">Client Secret（可选）</span>
+                <span id="setMusicCsStatus" class="set-hint" style="margin-top:0"></span>
+              </div>
+              <div class="set-key-row">
+                <input id="setMusicClientSecret" type="password" autocomplete="new-password" class="text-in" placeholder="留空保留已存密钥">
+                <button type="button" id="btnSetMusicClearCs" class="btn sm" onclick="markClearSecret('music_cs')" style="display:none">清除</button>
+              </div>
+            </div>
+          </div>
+          <div id="setMusicTplRow" class="set-row" style="display:none;margin-top:8px">
+            <div class="set-label-line"><span class="set-label">自定义搜索链接模板</span></div>
+            <input id="setMusicTemplate" class="text-in" style="height:38px;font-size:13px;width:100%" placeholder="如 https://bandcamp.com/search?q={query}">
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
+            <div id="setMusicHint" class="set-hint" style="margin-top:0;flex:1;margin-right:10px"></div>
+            <button type="button" id="btnTestMusic" class="btn sm" style="flex-shrink:0;height:36px" onclick="testMusicSettings()">🔍 测试曲库检索</button>
+          </div>
+          <div id="setMusicTestBox" class="set-status-box"></div>
+        </div>
+
+        <div class="set-group">
+          <div class="set-group-title">在线歌词与资料开关</div>
+          <div class="set-row">
+            <div class="set-label-line"><span class="set-label">在线歌词补全策略</span></div>
+            <select id="setLyricsFallback" class="sel-in">
+              <option value="auto">自动（华语/日系优先网易云，欧美优先 LRCLIB）</option>
+              <option value="lrclib_only">仅使用 LRCLIB</option>
+              <option value="netease_only">仅使用网易云歌词</option>
+              <option value="off">关闭（100% 仅读本地内嵌歌词）</option>
+            </select>
+          </div>
+          <div class="set-switch-row">
+            <div>
+              <div class="set-label">今日一碟联网唱片档案</div>
+              <div class="set-hint">拉取 Wikipedia 导读与专辑简介；关闭则只显示本地母带取证</div>
+            </div>
+            <button type="button" id="setEditorialOn" class="switch on" onclick="toggleSetSwitch('setEditorialOn')"></button>
+          </div>
+          <div class="set-switch-row">
+            <div>
+              <div class="set-label">品味报告库外新碟挖掘</div>
+              <div class="set-hint">结合听歌记录联网发现库外同脉络专辑</div>
+            </div>
+            <button type="button" id="setDiscoveryOn" class="switch on" onclick="toggleSetSwitch('setDiscoveryOn')"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: PLAYBACK & APPEARANCE -->
+      <div id="setPanePlay" class="set-pane">
+        <div class="set-group">
+          <div class="set-group-title">本机外观偏好（仅当前设备生效）</div>
+          <div class="set-grid-2">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">主题模式</span></div>
+              <select id="setLocalTheme" class="sel-in" onchange="onLocalThemeSelectChange()">
+                <option value="auto">跟随系统</option>
+                <option value="light">浅色（暖纸白）</option>
+                <option value="dark">深色（曜石黑）</option>
+              </select>
+              <div class="set-hint">旧 iPad（iOS 12）可直接在此手动切换浅/深色</div>
+            </div>
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">本机优先音区</span></div>
+              <select id="setLocalZone" class="sel-in" onchange="onLocalZoneSelectChange()"></select>
+              <div class="set-hint">客厅 iPad 与书房电脑可各自记住不同默认音区</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-group">
+          <div class="set-group-title">服务端播放与电台偏好</div>
+          <div class="set-grid-2">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">全局默认音区</span></div>
+              <select id="setDefaultZone" class="sel-in"></select>
+            </div>
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">全局音量上限</span><span id="setMaxVolHard" class="set-hint" style="margin-top:0"></span></div>
+              <input id="setMaxVol" type="number" min="10" max="100" value="80" class="text-in" style="height:38px;font-size:13px;width:100%">
+            </div>
+          </div>
+          <div class="set-grid-2" style="margin-top:8px">
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">本地 11 电台轮换周期（天）</span></div>
+              <input id="setRotationDays" type="number" min="1" max="30" value="7" class="text-in" style="height:38px;font-size:13px;width:100%">
+            </div>
+            <div class="set-row">
+              <div class="set-label-line"><span class="set-label">品味分析自动更新周期</span></div>
+              <select id="setTasteHours" class="sel-in">
+                <option value="24">每 1 天</option>
+                <option value="72">每 3 天</option>
+                <option value="168">每 7 天</option>
+                <option value="336">每 14 天</option>
+              </select>
+            </div>
+          </div>
+          <div class="set-switch-row" style="margin-top:6px">
+            <div>
+              <div class="set-label">播完自动同流派续播</div>
+              <div class="set-hint">与「随心听」底部开关双向同步</div>
+            </div>
+            <button type="button" id="setAutoRadio" class="switch on" onclick="toggleSetSwitch('setAutoRadio')"></button>
+          </div>
+          <div class="set-switch-row">
+            <div>
+              <div class="set-label">本地电台歌单随机起点</div>
+              <div class="set-hint">开启后每次播放电台从随机曲目切入，避免总听第一首</div>
+            </div>
+            <button type="button" id="setRandomStart" class="switch on" onclick="toggleSetSwitch('setRandomStart')"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: SYSTEM STATUS & MAINTENANCE -->
+      <div id="setPaneSys" class="set-pane">
+        <div class="set-group">
+          <div class="set-group-title">运行状态（只读）</div>
+          <div id="setSysGrid" class="set-sys-grid"></div>
+          <div id="setSysNotice" class="set-hint" style="margin-top:8px">底层监听地址、鉴权令牌与音乐库路径仅支持在服务端配置，不开放网页修改。</div>
+        </div>
+        <div class="set-group">
+          <div class="set-group-title">维护工具</div>
+          <div class="set-maint-row">
+            <button type="button" class="btn sm" style="height:38px" onclick="refreshLib()">↻ 刷新曲库索引</button>
+            <button type="button" class="btn sm" style="height:38px" onclick="clearLyricsCacheNow()">🧹 清空歌词缓存</button>
+            <button type="button" id="btnResetSettings" class="btn sm danger" style="height:38px" onclick="resetRuntimeSettings()">重置运行设置</button>
+          </div>
+          <div class="set-hint" style="margin-top:6px">重置仅恢复本弹窗内的接口与偏好，绝不删除听歌记录、红心、闹钟与书签。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="set-foot">
+      <span id="setFootStatus" class="set-hint" style="margin-top:0">配置安全存于本机私有目录</span>
+      <div class="set-foot-acts">
+        <button type="button" class="btn sm" onclick="closeSettingsModal()">关闭</button>
+        <button type="button" id="btnSaveSettings" class="btn sm gold" onclick="saveSettingsModal()">保存设置</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2226,7 +2588,7 @@ let _favTrackSig = '';
 let _favTrackState = false;
 let activeTab = 'play';
 
-/* --- System-Follow Day/Night Theme + Sync to Concert Hall iframe --- */
+/* --- System-Follow & Manual Day/Night Theme + Sync to Concert Hall iframe --- */
 function getThemeQueryOverride() {
   try {
     var m = /[?&]theme=(light|dark)\b/i.exec(location.search || '');
@@ -2234,9 +2596,24 @@ function getThemeQueryOverride() {
   } catch (e) {}
   return '';
 }
+function getThemePref() {
+  try {
+    var p = (localStorage.getItem('roon_theme_pref') || 'auto').toLowerCase();
+    if (p === 'light' || p === 'dark' || p === 'auto') return p;
+  } catch (e) {}
+  return 'auto';
+}
+function setThemePref(pref) {
+  var clean = (pref === 'light' || pref === 'dark') ? pref : 'auto';
+  try { localStorage.setItem('roon_theme_pref', clean); } catch (e) {}
+  applySystemTheme(getSystemTheme());
+  if (typeof updateMineSettingsSummary === 'function') updateMineSettingsSummary();
+}
 function getSystemTheme() {
   var ov = getThemeQueryOverride();
   if (ov) return ov;
+  var pref = getThemePref();
+  if (pref === 'light' || pref === 'dark') return pref;
   try {
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
       return 'light';
@@ -2705,13 +3082,58 @@ async function searchNowPlayingOnNetease() {
   if (!q) return toast('当前电台未返回具体歌曲信息');
   openNeSearchSheet(q);
 }
+var _neModalProvider = '';
+var _neModalOpenMode = 'web';
+var _neModalPreferTab = 'songs';
+var _neQuickProviders = [
+  ['apple_music', 'Apple Music'],
+  ['netease', '网易云'],
+  ['spotify', 'Spotify'],
+  ['deezer', 'Deezer'],
+  ['qobuz', 'Qobuz'],
+  ['tidal', 'Tidal'],
+  ['qq_music', 'QQ 音乐']
+];
+function getActiveMusicProviderId() {
+  return (info && info.music_provider && info.music_provider.provider) ? info.music_provider.provider : 'apple_music';
+}
+function getActiveMusicLabel() {
+  return (info && info.music_provider && info.music_provider.label) ? info.music_provider.label : 'Apple Music';
+}
+function getActiveMusicShortLabel() {
+  return (info && info.music_provider && info.music_provider.short_label) ? info.music_provider.short_label : 'Apple';
+}
+function getActiveMusicOpenMode() {
+  return (info && info.music_provider && info.music_provider.open_mode) ? info.music_provider.open_mode : 'web';
+}
+function renderNeProvBar() {
+  var bar = $('neProvBar');
+  if (!bar) return;
+  var curP = _neModalProvider || getActiveMusicProviderId();
+  bar.innerHTML = _neQuickProviders.map(function(pair, idx) {
+    var cls = 'ne-prov-pill' + (pair[0] === curP ? ' active' : '');
+    return '<button type="button" class="' + cls + '" onclick="pickNeProviderIdx(' + idx + ')">' + esc(pair[1]) + '</button>';
+  }).join('');
+}
+function pickNeProviderIdx(idx) {
+  var pair = _neQuickProviders[idx];
+  if (!pair) return;
+  _neModalProvider = pair[0];
+  renderNeProvBar();
+  runNeModalSearch();
+}
 function closeNeSearchSheet() {
   if ($('neSearchSheetBg')) $('neSearchSheetBg').classList.remove('open');
 }
-function openNeSearchSheet(initialQuery) {
+function openNeSearchSheet(initialQuery, preferTab) {
   var bg = $('neSearchSheetBg');
   var inp = $('neModalInput');
-  if (!bg || !inp) return triggerOpenNeteaseQuery(initialQuery, 'song');
+  if (!bg || !inp) return;
+  _neModalProvider = getActiveMusicProviderId();
+  _neModalOpenMode = getActiveMusicOpenMode();
+  _neModalPreferTab = (preferTab === 'albums') ? 'albums' : 'songs';
+  if ($('neModalTitle')) $('neModalTitle').textContent = '在 ' + getActiveMusicLabel() + ' 查找';
+  renderNeProvBar();
   inp.value = String(initialQuery || '').trim();
   bg.classList.add('open');
   runNeModalSearch();
@@ -2726,12 +3148,15 @@ function setNeModalTab(tab) {
 function renderNeModalResults() {
   var body = $('neModalBody');
   if (!body) return;
+  var curProv = _neModalProvider || getActiveMusicProviderId();
+  var isAppMode = (_neModalOpenMode === 'app_uri');
+  var isNeApp = (isAppMode && curProv === 'netease');
   var html = '';
   if (_neModalTab === 'songs') {
     if (_neSearchSongs.length) {
       html += _neSearchSongs.map(function(s, i) {
         var metaLine = [s.album, s.artist].filter(Boolean).join(' · ');
-        return '<div class="ne-res-row' + (s._isCurAlb ? ' cur-alb' : '') + '" onclick="openNeSongIdx(' + i + ', false)">' +
+        return '<div class="ne-res-row' + (s._isCurAlb ? ' cur-alb' : '') + '" onclick="openNeSongIdx(' + i + ', false, false)">' +
           (s.cover_url ? '<img loading="lazy" src="' + esc(s.cover_url) + '" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex-shrink:0;margin-right:10px" alt="">' : '') +
           '<div style="flex:1;min-width:0;margin-right:8px">' +
             '<div style="font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
@@ -2740,7 +3165,10 @@ function renderNeModalResults() {
             '<div style="font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">' + esc(metaLine) + '</div>' +
           '</div>' +
           (s.duration_sec ? '<div class="ne-res-dur">' + fmtTime(s.duration_sec) + '</div>' : '') +
-          (s.album_id ? '<button class="btn sm" style="min-height:36px;padding:0 11px;font-size:12px;flex-shrink:0" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true)">专辑</button>' : '') +
+          '<div class="ne-res-acts">' +
+            (s.album_id ? '<button class="btn sm' + (isNeApp ? ' gold' : '') + '" style="min-height:34px;padding:0 10px;font-size:12px" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true, false)">' + (isNeApp ? '直达下载' : '直达专辑') + '</button>' : '') +
+            (isAppMode && s.album_web_url ? '<button class="btn sm" style="min-height:34px;padding:0 9px;font-size:11.5px" onclick="event.stopPropagation(); openNeSongIdx(' + i + ', true, true)" title="直接打开网页版预览">网页</button>' : '') +
+          '</div>' +
         '</div>';
       }).join('');
     } else {
@@ -2750,7 +3178,7 @@ function renderNeModalResults() {
     if (_neSearchAlbums.length) {
       html += _neSearchAlbums.map(function(a, i) {
         var metaLine = [a.artist, a.year, a.size ? (a.size + '首') : ''].filter(Boolean).join(' · ');
-        return '<div class="ne-res-row' + (a._isCurAlb ? ' cur-alb' : '') + '" onclick="openNeAlbumIdx(' + i + ')">' +
+        return '<div class="ne-res-row' + (a._isCurAlb ? ' cur-alb' : '') + '" onclick="openNeAlbumIdx(' + i + ', false)">' +
           (a.cover_url ? '<img loading="lazy" src="' + esc(a.cover_url) + '" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex-shrink:0;margin-right:10px" alt="">' : '') +
           '<div style="flex:1;min-width:0;margin-right:8px">' +
             '<div style="font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
@@ -2758,7 +3186,10 @@ function renderNeModalResults() {
             '</div>' +
             '<div style="font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">' + esc(metaLine) + '</div>' +
           '</div>' +
-          '<span style="font-size:12px;color:var(--gold);font-weight:600;flex-shrink:0">直达 ›</span>' +
+          '<div class="ne-res-acts">' +
+            (isAppMode && a.web_url ? '<button class="btn sm" style="min-height:32px;padding:0 9px;font-size:11.5px" onclick="event.stopPropagation(); openNeAlbumIdx(' + i + ', true)" title="直接打开网页版预览">网页</button>' : '') +
+            '<span style="font-size:12px;color:var(--gold);font-weight:600">' + (isNeApp ? '直达下载 ›' : '直达 ›') + '</span>' +
+          '</div>' +
         '</div>';
       }).join('');
     } else {
@@ -2778,11 +3209,12 @@ async function runNeModalSearch() {
   if (!inp || !body) return;
   var q = inp.value.trim();
   if (!q) return toast('请输入歌名、歌手或专辑');
+  var prov = _neModalProvider || getActiveMusicProviderId();
   if (st) st.textContent = '正在查找：' + q + '...';
   if ($('neModalTabs')) $('neModalTabs').style.display = 'none';
   body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px">搜索中...</div>';
   try {
-    var r = await api('/api/catalog/search?q=' + encodeURIComponent(q) + '&limit=8');
+    var r = await api('/api/catalog/search?q=' + encodeURIComponent(q) + '&limit=8&provider=' + encodeURIComponent(prov));
     var curZ = getZone();
     var curAlb = (curZ && curZ.now_playing && curZ.now_playing.album) ? String(curZ.now_playing.album).toLowerCase().trim() : '';
     var normLite = function(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ''); };
@@ -2799,12 +3231,27 @@ async function runNeModalSearch() {
       return a;
     });
     _neSearchAlbums.sort(function(a, b) { return (b._isCurAlb ? 1 : 0) - (a._isCurAlb ? 1 : 0); });
-    _neSearchWebUrl = (r && r.search_web_url) || ('https://music.apple.com/search?term=' + encodeURIComponent(q));
+    _neSearchWebUrl = (r && r.search_web_url) || '';
+    _neModalOpenMode = (r && r.open_mode) || getActiveMusicOpenMode();
+    var pLabel = (r && r.provider_label) || getActiveMusicLabel();
+    if ($('neModalTitle')) $('neModalTitle').textContent = '在 ' + pLabel + ' 查找';
     if ($('neModalTabs')) $('neModalTabs').style.display = 'grid';
     if ($('neTabSongs')) $('neTabSongs').textContent = '单曲 ' + _neSearchSongs.length;
     if ($('neTabAlbums')) $('neTabAlbums').textContent = '专辑 ' + _neSearchAlbums.length;
-    if (st) st.textContent = '点整行打开在线条目页面，点右侧进入对应专辑';
-    _neModalTab = _neSearchSongs.length ? 'songs' : 'albums';
+    if (st) {
+      if (r && r.fallback_note) {
+        st.textContent = r.fallback_note;
+      } else if (prov === 'netease' && _neModalOpenMode === 'app_uri') {
+        st.textContent = '点「直达下载」唤起网易云 App 定位专辑并一键下载；点右侧「网页」可先浏览曲目';
+      } else {
+        st.textContent = '点整行打开 ' + pLabel + ' 单曲，点右侧「直达专辑」进入对应专辑' + (_neModalOpenMode === 'app_uri' ? '（App 模式）' : '（新标签页打开）');
+      }
+    }
+    if (_neModalPreferTab === 'albums' && _neSearchAlbums.length) {
+      _neModalTab = 'albums';
+    } else {
+      _neModalTab = _neSearchSongs.length ? 'songs' : 'albums';
+    }
     setNeModalTab(_neModalTab);
   } catch (e) {
     if (st) st.textContent = '搜索接口暂时不可用';
@@ -2814,20 +3261,62 @@ async function runNeModalSearch() {
 function isMobileTouchDevice() {
   return /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || '');
 }
-async function openNeSongIdx(i, goAlbum) {
+function openExternalTarget(webUrl, appUrl, providerId, opts) {
+  var forceWeb = !!(opts && opts.forceWeb);
+  var mode = forceWeb ? 'web' : (_neModalOpenMode || getActiveMusicOpenMode());
+  var label = (opts && opts.label) || '';
+  if (mode !== 'app_uri') {
+    if (webUrl) {
+      var w = window.open(webUrl, '_blank', 'noopener');
+      if (!w) window.location.href = webUrl;
+      if (label) toast('已打开' + label);
+      return;
+    }
+  }
+  var resolvedApp = (!isMobileTouchDevice() && opts && opts.desktopAppUrl) ? opts.desktopAppUrl : appUrl;
+  if (resolvedApp && resolvedApp !== webUrl) {
+    window.location.href = resolvedApp;
+    if (label) toast('正在唤起 App 打开' + label);
+    return;
+  }
+  if (webUrl) {
+    var w2 = window.open(webUrl, '_blank', 'noopener');
+    if (!w2) window.location.href = webUrl;
+    if (label) toast('已打开' + label);
+  }
+}
+function openNeSongIdx(i, goAlbum, forceWeb) {
   var s = _neSearchSongs[i];
   if (!s) return;
-  var url = (goAlbum && s.album_web_url) ? s.album_web_url : (s.web_url || _neSearchWebUrl);
-  if (url) window.open(url, '_blank', 'noopener');
+  var prov = _neModalProvider || getActiveMusicProviderId();
+  var targetWeb = (goAlbum && s.album_web_url) ? s.album_web_url : (s.web_url || _neSearchWebUrl);
+  var targetApp = (goAlbum && s.album_app_url) ? s.album_app_url : (s.app_url || targetWeb);
+  var targetDeskApp = (goAlbum && (s.album_desktop_app_url || s.orpheus_album_url))
+    ? (s.album_desktop_app_url || s.orpheus_album_url)
+    : (s.desktop_app_url || s.orpheus_url || targetApp);
+  openExternalTarget(targetWeb, targetApp, prov, {
+    forceWeb: !!forceWeb,
+    goAlbum: !!goAlbum,
+    desktopAppUrl: targetDeskApp,
+    label: goAlbum ? ('专辑《' + (s.album || s.title) + '》') : ('单曲《' + s.title + '》')
+  });
 }
-async function openNeAlbumIdx(i) {
+function openNeAlbumIdx(i, forceWeb) {
   var a = _neSearchAlbums[i];
   if (!a) return;
-  var url = a.web_url || _neSearchWebUrl;
-  if (url) window.open(url, '_blank', 'noopener');
+  var prov = _neModalProvider || getActiveMusicProviderId();
+  var targetWeb = a.web_url || _neSearchWebUrl;
+  var targetApp = a.app_url || targetWeb;
+  var targetDeskApp = a.desktop_app_url || a.orpheus_url || targetApp;
+  openExternalTarget(targetWeb, targetApp, prov, {
+    forceWeb: !!forceWeb,
+    goAlbum: true,
+    desktopAppUrl: targetDeskApp,
+    label: '专辑《' + a.album + '》'
+  });
 }
 function openNeWebFallback() {
-  if (_neSearchWebUrl) window.open(_neSearchWebUrl, '_blank');
+  if (_neSearchWebUrl) window.open(_neSearchWebUrl, '_blank', 'noopener');
 }
 
 /* --- Synced Lyrics Engine (Play Tab) --- */
@@ -3581,7 +4070,7 @@ function renderOmniResults() {
   }).join('');
 
   if (!total) {
-    $('libResults').innerHTML = `<div class="card" style="text-align:center;color:var(--muted);padding:24px 16px">未在本地曲库找到「${esc(omniData.query)}」相关内容<div style="margin-top:10px"><button class="btn sm" onclick="triggerOpenNeteaseQuery(omniData.query)">🔍 在线查找这张唱片</button></div></div>`;
+    $('libResults').innerHTML = `<div class="card" style="text-align:center;color:var(--muted);padding:24px 16px">未在本地曲库找到「${esc(omniData.query)}」相关内容<div style="margin-top:10px"><button class="btn sm" onclick="triggerOpenNeteaseQuery(omniData.query)">🔍 去 ${esc(getActiveMusicLabel())} 查找这张唱片</button></div></div>`;
     return;
   }
 
@@ -4083,8 +4572,8 @@ async function openUnownedNeIdx(i) {
   if (!it) return;
   await triggerOpenNeteaseQuery(`${it.artist} ${it.title}`, 'song');
 }
-async function triggerOpenNeteaseQuery(query) {
-  openNeSearchSheet(query || '');
+async function triggerOpenNeteaseQuery(query, prefer) {
+  openNeSearchSheet(query || '', prefer === 'album' ? 'albums' : 'songs');
 }
 function renderTasteCard() {
   const el = $('tasteContent');
@@ -4117,7 +4606,7 @@ function renderTasteCard() {
         </div>
         <div class="rec-why" title="${esc(r.reason)}">${esc(r.reason)}</div>
         <div class="rec-acts">
-          <button class="btn sm gold" onclick="openTasteRecNeteaseIdx(${i})">在线查碟</button>
+          <button class="btn sm gold" onclick="openTasteRecNeteaseIdx(${i})">${esc(getActiveMusicShortLabel())}查碟</button>
           <button class="btn sm" onclick="copyTasteRecIdx(${i})">复制名</button>
           <button class="btn sm rec-dismiss" onclick="dismissTasteRecIdx(${i})" title="不感兴趣 / 换一张">✕</button>
         </div>
@@ -4201,10 +4690,13 @@ function toggleDjCard(forceOpen) {
 }
 document.addEventListener('keydown', function(e) {
   if (!e) return;
-  var djBg = $('djSheetBg');
-  if (e.key === 'Escape' && djBg && djBg.classList.contains('open')) {
-    closeDjModal();
-    return;
+  if (e.key === 'Escape') {
+    var setBg = $('settingsSheetBg');
+    if (setBg && setBg.classList.contains('open')) { closeSettingsModal(); return; }
+    var neBg = $('neSearchSheetBg');
+    if (neBg && neBg.classList.contains('open')) { closeNeSearchSheet(); return; }
+    var djBg = $('djSheetBg');
+    if (djBg && djBg.classList.contains('open')) { closeDjModal(); return; }
   }
   if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
     var tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
@@ -4216,6 +4708,391 @@ document.addEventListener('keydown', function(e) {
     }
   }
 });
+
+/* --- Unified v1.0 Settings Center Modal --- */
+var _settingsPayload = null;
+var _settingsTab = 'ai';
+var _clearAiKeyFlag = false;
+var _clearMusicCsFlag = false;
+
+function updateMineSettingsSummary() {
+  var el = $('mineSettingsSub');
+  if (!el) return;
+  var aiTxt = 'AI：本地规则';
+  if (info && info.ai_status) {
+    aiTxt = info.ai_status.enabled
+      ? ('AI：' + (info.ai_status.label || info.ai_status.provider))
+      : 'AI：已关闭';
+  }
+  var mTxt = '曲库：' + getActiveMusicShortLabel();
+  var tp = getThemePref();
+  var tTxt = '主题：' + (tp === 'light' ? '浅色' : (tp === 'dark' ? '深色' : '跟随系统'));
+  el.textContent = aiTxt + ' · ' + mTxt + ' · ' + tTxt;
+  var npBtn = $('btnSearchNeNow');
+  if (npBtn) npBtn.title = '在 ' + getActiveMusicLabel() + ' 查找';
+}
+function setSettingsTab(tab) {
+  _settingsTab = tab || 'ai';
+  var map = [
+    ['ai', 'setTabAi', 'setPaneAi'],
+    ['music', 'setTabMusic', 'setPaneMusic'],
+    ['playback', 'setTabPlay', 'setPanePlay'],
+    ['system', 'setTabSys', 'setPaneSys']
+  ];
+  map.forEach(function(item) {
+    var active = (item[0] === _settingsTab);
+    if ($(item[1])) $(item[1]).classList.toggle('active', active);
+    if ($(item[2])) $(item[2]).classList.toggle('active', active);
+  });
+}
+function toggleSetSwitch(id) {
+  var el = $(id);
+  if (!el || el.disabled) return;
+  el.classList.toggle('on');
+}
+function setSetSwitchVal(id, on) {
+  var el = $(id);
+  if (el) el.classList.toggle('on', !!on);
+}
+function getSetSwitchVal(id) {
+  var el = $(id);
+  return !!(el && el.classList.contains('on'));
+}
+function markClearSecret(which) {
+  if (which === 'ai') {
+    _clearAiKeyFlag = true;
+    if ($('setAiApiKey')) $('setAiApiKey').value = '';
+    if ($('setAiKeyStatus')) $('setAiKeyStatus').textContent = '保存时将清除已存密钥';
+    if ($('btnSetAiClearKey')) $('btnSetAiClearKey').style.display = 'none';
+  } else if (which === 'music_cs') {
+    _clearMusicCsFlag = true;
+    if ($('setMusicClientSecret')) $('setMusicClientSecret').value = '';
+    if ($('setMusicCsStatus')) $('setMusicCsStatus').textContent = '保存时将清除已存密钥';
+    if ($('btnSetMusicClearCs')) $('btnSetMusicClearCs').style.display = 'none';
+  }
+}
+function _findPreset(list, id) {
+  for (var i = 0; i < (list || []).length; i++) {
+    if (list[i].id === id) return list[i];
+  }
+  return null;
+}
+function onSetAiProvChange() {
+  if (!_settingsPayload) return;
+  var prov = $('setAiProvider') ? $('setAiProvider').value : 'none';
+  var p = _findPreset((_settingsPayload.presets || {}).ai_providers, prov);
+  var isNone = (prov === 'none');
+  if ($('setAiUrlRow')) $('setAiUrlRow').style.display = isNone ? 'none' : 'block';
+  if ($('setAiKeyRow')) $('setAiKeyRow').style.display = isNone ? 'none' : 'block';
+  if (p) {
+    if ($('setAiBaseUrl')) {
+      $('setAiBaseUrl').value = p.default_base_url || '';
+      $('setAiBaseUrl').placeholder = p.default_base_url || 'https://your-gateway.example/v1';
+    }
+    if ($('setAiModel')) {
+      $('setAiModel').value = p.default_model || '';
+      $('setAiModel').placeholder = p.default_model || '填写模型名';
+    }
+    if ($('setAiHint')) $('setAiHint').textContent = p.hint || '';
+    if (!isNone) setSetSwitchVal('setAiEnabled', true);
+  }
+  if ($('setAiTestBox')) { $('setAiTestBox').className = 'set-status-box'; $('setAiTestBox').textContent = ''; }
+}
+function onSetMusicProvChange() {
+  if (!_settingsPayload) return;
+  var prov = $('setMusicProvider') ? $('setMusicProvider').value : 'apple_music';
+  var p = _findPreset((_settingsPayload.presets || {}).music_providers, prov);
+  if ($('setMusicCountryRow')) $('setMusicCountryRow').style.display = (p && p.needs_country) ? 'block' : 'none';
+  if ($('setMusicApiRow')) $('setMusicApiRow').style.display = (p && p.supports_api_base) ? 'block' : 'none';
+  if ($('setMusicOauthRow')) $('setMusicOauthRow').style.display = (p && p.supports_oauth) ? 'grid' : 'none';
+  if ($('setMusicTplRow')) $('setMusicTplRow').style.display = (p && p.supports_template) ? 'block' : 'none';
+  if ($('setMusicHint')) $('setMusicHint').textContent = (p && p.hint) || '';
+  if ($('setMusicTestBox')) { $('setMusicTestBox').className = 'set-status-box'; $('setMusicTestBox').textContent = ''; }
+}
+function onLocalThemeSelectChange() {
+  var sel = $('setLocalTheme');
+  if (!sel) return;
+  setThemePref(sel.value);
+  toast('已切换本机主题：' + (sel.value === 'light' ? '浅色' : (sel.value === 'dark' ? '深色' : '跟随系统')));
+}
+function onLocalZoneSelectChange() {
+  var sel = $('setLocalZone');
+  if (!sel) return;
+  selectedZoneId = sel.value || '';
+  try {
+    if (selectedZoneId) localStorage.setItem('roon_zone_id', selectedZoneId);
+    else localStorage.removeItem('roon_zone_id');
+  } catch (e) {}
+  if (state) renderState();
+  toast(selectedZoneId ? '已设定本机优先音区' : '已改为沿用服务端默认音区');
+}
+function renderSettingsModal(data) {
+  _settingsPayload = data;
+  _clearAiKeyFlag = false;
+  _clearMusicCsFlag = false;
+  var s = (data && data.settings) || {};
+  var ai = s.ai || {};
+  var mu = s.music || {};
+  var on = s.online || {};
+  var pb = s.playback || {};
+  var meta = (data && data.meta) || {};
+  var presets = (data && data.presets) || {};
+  var sys = (data && data.system) || {};
+  var locks = meta.locks || {};
+  var ro = !!meta.readonly;
+  var lanLocked = !!meta.lan_sensitive_locked;
+
+  if ($('setAiProvider')) {
+    $('setAiProvider').innerHTML = (presets.ai_providers || []).map(function(p) {
+      return '<option value="' + esc(p.id) + '">' + esc(p.label) + '</option>';
+    }).join('');
+    $('setAiProvider').value = ai.provider || 'none';
+  }
+  setSetSwitchVal('setAiEnabled', !!ai.enabled);
+  if ($('setAiModel')) $('setAiModel').value = ai.model || '';
+  if ($('setAiBaseUrl')) $('setAiBaseUrl').value = ai.base_url || '';
+  if ($('setAiApiKey')) $('setAiApiKey').value = '';
+  if ($('setAiTimeout')) $('setAiTimeout').value = String(ai.timeout_sec || 12);
+  if ($('setAiKeyStatus')) {
+    $('setAiKeyStatus').textContent = ai.has_api_key ? ('已保存：' + (ai.api_key_preview || '••••••')) : '未配置密钥';
+  }
+  if ($('btnSetAiClearKey')) $('btnSetAiClearKey').style.display = (ai.has_api_key && !ro && !lanLocked) ? 'inline-flex' : 'none';
+  var aiP = _findPreset(presets.ai_providers, ai.provider || 'none');
+  if ($('setAiHint')) $('setAiHint').textContent = (aiP && aiP.hint) || '';
+  var isAiNone = ((ai.provider || 'none') === 'none');
+  if ($('setAiUrlRow')) $('setAiUrlRow').style.display = isAiNone ? 'none' : 'block';
+  if ($('setAiKeyRow')) $('setAiKeyRow').style.display = isAiNone ? 'none' : 'block';
+  if ($('setAiLockBadge')) {
+    if (ro || lanLocked || locks['ai.base_url']) {
+      $('setAiLockBadge').style.display = 'inline-block';
+      $('setAiLockBadge').textContent = ro ? '只读锁定' : (lanLocked ? '局域网免鉴权锁定' : '环境变量锁定');
+    } else {
+      $('setAiLockBadge').style.display = 'none';
+    }
+  }
+
+  if ($('setMusicProvider')) {
+    $('setMusicProvider').innerHTML = (presets.music_providers || []).map(function(p) {
+      return '<option value="' + esc(p.id) + '">' + esc(p.label) + '</option>';
+    }).join('');
+    $('setMusicProvider').value = mu.provider || 'apple_music';
+  }
+  if ($('setMusicCountry')) {
+    $('setMusicCountry').innerHTML = (presets.countries || []).map(function(c) {
+      return '<option value="' + esc(c.code) + '">' + esc(c.label) + '</option>';
+    }).join('');
+    $('setMusicCountry').value = mu.country || 'US';
+  }
+  if ($('setMusicOpenMode')) $('setMusicOpenMode').value = mu.open_mode || 'web';
+  if ($('setMusicApiBase')) $('setMusicApiBase').value = mu.api_base_url || '';
+  if ($('setMusicClientId')) $('setMusicClientId').value = mu.client_id || '';
+  if ($('setMusicClientSecret')) $('setMusicClientSecret').value = '';
+  if ($('setMusicCsStatus')) {
+    $('setMusicCsStatus').textContent = mu.has_client_secret ? ('已保存：' + (mu.client_secret_preview || '••••••')) : '';
+  }
+  if ($('btnSetMusicClearCs')) $('btnSetMusicClearCs').style.display = (mu.has_client_secret && !ro && !lanLocked) ? 'inline-flex' : 'none';
+  if ($('setMusicTemplate')) $('setMusicTemplate').value = mu.search_url_template || '';
+  onSetMusicProvChange();
+
+  if ($('setLyricsFallback')) $('setLyricsFallback').value = on.lyrics_fallback || 'auto';
+  setSetSwitchVal('setEditorialOn', on.editorial_enrichment !== false);
+  setSetSwitchVal('setDiscoveryOn', on.discovery_enabled !== false);
+
+  if ($('setLocalTheme')) $('setLocalTheme').value = getThemePref();
+  var zones = sys.zones || [];
+  var zOpts = '<option value="">沿用默认</option>' + zones.map(function(z) {
+    return '<option value="' + esc(z.zone_id) + '">' + esc(z.name) + '</option>';
+  }).join('');
+  if ($('setLocalZone')) {
+    $('setLocalZone').innerHTML = zOpts;
+    $('setLocalZone').value = selectedZoneId || '';
+  }
+  if ($('setDefaultZone')) {
+    $('setDefaultZone').innerHTML = '<option value="">自动选择首个可用音区</option>' + zones.map(function(z) {
+      return '<option value="' + esc(z.name) + '">' + esc(z.name) + '</option>';
+    }).join('');
+    $('setDefaultZone').value = pb.default_zone || '';
+  }
+  if ($('setMaxVol')) {
+    $('setMaxVol').value = String(pb.max_volume || 80);
+    $('setMaxVol').max = String(meta.hard_max_volume || 100);
+  }
+  if ($('setMaxVolHard')) $('setMaxVolHard').textContent = '上限 ≤ ' + (meta.hard_max_volume || 100);
+  if ($('setRotationDays')) $('setRotationDays').value = String(pb.playlist_rotation_days || 7);
+  if ($('setTasteHours')) $('setTasteHours').value = String(pb.taste_interval_hours || 72);
+  setSetSwitchVal('setAutoRadio', pb.auto_radio_enabled !== false);
+  setSetSwitchVal('setRandomStart', pb.playlist_random_start !== false);
+
+  if ($('setSysGrid')) {
+    var cells = [
+      ['Roon Core', sys.roon_connected ? ('已连接 · ' + (sys.roon_core || '')) : ('未连接 · ' + (sys.roon_core || ''))],
+      ['监听与鉴权', (sys.bind || '-') + ' · ' + (sys.auth_mode || '-')],
+      ['本地曲库', sys.music_root_mounted ? ('已挂载（' + (sys.music_zones || []).length + ' 分区）') : '未配置 / 未挂载'],
+      ['曲库索引', String(sys.indexed_tracks || 0) + ' 首 / ' + String(sys.albums_count || 0) + ' 专'],
+      ['音乐厅模块', sys.hall_enabled ? '已启用 (/hall-app/)' : '未启用'],
+      ['配置写入权限', ro ? '只读锁定' : (lanLocked ? '敏感项已保护' : '可读写（0600 私有存储）')]
+    ];
+    $('setSysGrid').innerHTML = cells.map(function(c) {
+      return '<div class="spec-cell"><div class="spec-k">' + esc(c[0]) + '</div><div class="spec-v">' + esc(c[1]) + '</div></div>';
+    }).join('');
+  }
+  if ($('btnSaveSettings')) $('btnSaveSettings').disabled = ro;
+  if ($('btnResetSettings')) $('btnResetSettings').disabled = (ro || lanLocked);
+  if ($('btnTestAi')) $('btnTestAi').disabled = (ro || lanLocked);
+  if ($('setFootStatus')) {
+    $('setFootStatus').textContent = ro
+      ? '当前实例已锁定只读，仅可修改本机主题与音区'
+      : (lanLocked ? '局域网免鉴权模式：敏感接口与密钥已受保护' : '保存后即时生效，密钥仅以 0600 权限存于私有目录');
+  }
+}
+async function openSettingsModal(initialTab) {
+  var bg = $('settingsSheetBg');
+  if (!bg) return;
+  setSettingsTab(initialTab || 'ai');
+  bg.classList.add('open');
+  try {
+    var d = await api('/api/settings');
+    renderSettingsModal(d);
+  } catch (e) {
+    toast((e && e.message) ? e.message : '读取设置失败');
+  }
+}
+function closeSettingsModal() {
+  if ($('settingsSheetBg')) $('settingsSheetBg').classList.remove('open');
+}
+function _collectAiDraft() {
+  var d = {
+    enabled: getSetSwitchVal('setAiEnabled'),
+    provider: $('setAiProvider') ? $('setAiProvider').value : 'none',
+    base_url: $('setAiBaseUrl') ? $('setAiBaseUrl').value.trim() : '',
+    model: $('setAiModel') ? $('setAiModel').value.trim() : '',
+    timeout_sec: Number($('setAiTimeout') ? $('setAiTimeout').value : 12) || 12
+  };
+  var k = $('setAiApiKey') ? $('setAiApiKey').value.trim() : '';
+  if (k) d.api_key = k;
+  if (_clearAiKeyFlag) d.clear_api_key = true;
+  return d;
+}
+function _collectMusicDraft() {
+  var d = {
+    provider: $('setMusicProvider') ? $('setMusicProvider').value : 'apple_music',
+    country: $('setMusicCountry') ? $('setMusicCountry').value : 'US',
+    open_mode: $('setMusicOpenMode') ? $('setMusicOpenMode').value : 'web',
+    api_base_url: $('setMusicApiBase') ? $('setMusicApiBase').value.trim() : '',
+    client_id: $('setMusicClientId') ? $('setMusicClientId').value.trim() : '',
+    search_url_template: $('setMusicTemplate') ? $('setMusicTemplate').value.trim() : ''
+  };
+  var cs = $('setMusicClientSecret') ? $('setMusicClientSecret').value.trim() : '';
+  if (cs) d.client_secret = cs;
+  if (_clearMusicCsFlag) d.clear_client_secret = true;
+  return d;
+}
+async function saveSettingsModal() {
+  var btn = $('btnSaveSettings');
+  if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+  try {
+    var meta = (_settingsPayload && _settingsPayload.meta) || {};
+    var payload = {
+      online: {
+        lyrics_fallback: $('setLyricsFallback') ? $('setLyricsFallback').value : 'auto',
+        editorial_enrichment: getSetSwitchVal('setEditorialOn'),
+        discovery_enabled: getSetSwitchVal('setDiscoveryOn')
+      },
+      playback: {
+        default_zone: $('setDefaultZone') ? $('setDefaultZone').value : '',
+        max_volume: Number($('setMaxVol') ? $('setMaxVol').value : 80) || 80,
+        auto_radio_enabled: getSetSwitchVal('setAutoRadio'),
+        playlist_rotation_days: Number($('setRotationDays') ? $('setRotationDays').value : 7) || 7,
+        playlist_random_start: getSetSwitchVal('setRandomStart'),
+        taste_interval_hours: Number($('setTasteHours') ? $('setTasteHours').value : 72) || 72
+      }
+    };
+    if (!meta.lan_sensitive_locked) {
+      payload.ai = _collectAiDraft();
+      payload.music = _collectMusicDraft();
+    } else {
+      payload.music = {
+        provider: $('setMusicProvider') ? $('setMusicProvider').value : 'apple_music',
+        country: $('setMusicCountry') ? $('setMusicCountry').value : 'US',
+        open_mode: $('setMusicOpenMode') ? $('setMusicOpenMode').value : 'web'
+      };
+    }
+    var r = await api('/api/settings', payload, 'PATCH');
+    if (!r || !r.ok) {
+      toast((r && r.error) || '保存失败，请检查参数');
+      return;
+    }
+    renderSettingsModal(r);
+    info = await api('/api/info');
+    updateMineSettingsSummary();
+    if (_tasteData) renderTasteCard();
+    if (_weeklyCluesItems && _weeklyCluesItems.length) loadWeeklyClues(false);
+    if ($('swAutoRadio')) $('swAutoRadio').classList.toggle('on', payload.playback.auto_radio_enabled);
+    toast('设置已保存并即时生效');
+  } catch (e) {
+    toast((e && e.message) ? e.message : '保存设置失败');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '保存设置'; }
+  }
+}
+async function testAiSettings() {
+  var box = $('setAiTestBox');
+  var btn = $('btnTestAi');
+  if (btn) { btn.disabled = true; btn.textContent = '测试中...'; }
+  if (box) { box.className = 'set-status-box show'; box.textContent = '正在探活 AI 接口...'; }
+  try {
+    var r = await api('/api/settings/test-ai', { ai: _collectAiDraft() });
+    if (box) {
+      box.className = 'set-status-box show ' + (r && r.ok ? 'ok' : 'err');
+      box.textContent = (r && r.message) || (r && r.error) || '测试失败';
+    }
+  } catch (e) {
+    if (box) { box.className = 'set-status-box show err'; box.textContent = (e && e.message) ? e.message : '请求测试接口失败'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ 测试 AI 连通性'; }
+  }
+}
+async function testMusicSettings() {
+  var box = $('setMusicTestBox');
+  var btn = $('btnTestMusic');
+  if (btn) { btn.disabled = true; btn.textContent = '测试中...'; }
+  if (box) { box.className = 'set-status-box show'; box.textContent = '正在用样本曲目测试曲库检索...'; }
+  try {
+    var r = await api('/api/settings/test-music', { music: _collectMusicDraft() });
+    if (box) {
+      box.className = 'set-status-box show ' + (r && r.ok ? 'ok' : 'err');
+      box.textContent = (r && r.message) || (r && r.error) || '检索失败';
+    }
+  } catch (e) {
+    if (box) { box.className = 'set-status-box show err'; box.textContent = (e && e.message) ? e.message : '测试曲库接口失败'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 测试曲库检索'; }
+  }
+}
+async function clearLyricsCacheNow() {
+  try {
+    var r = await api('/api/settings/clear_lyrics_cache', {});
+    toast((r && r.message) || '已清空歌词缓存');
+  } catch (e) {
+    toast((e && e.message) ? e.message : '清空缓存失败');
+  }
+}
+async function resetRuntimeSettings() {
+  try {
+    var r = await api('/api/settings/reset', {});
+    if (r && r.ok) {
+      renderSettingsModal(r);
+      info = await api('/api/info');
+      updateMineSettingsSummary();
+      if (_tasteData) renderTasteCard();
+      toast('已恢复默认运行设置');
+    } else {
+      toast((r && r.error) || '重置失败');
+    }
+  } catch (e) {
+    toast((e && e.message) ? e.message : '重置失败');
+  }
+}
 
 /* --- B4 + A4: Recording Specs, Local Booklets & 3-Step Discovery Trail Sheet --- */
 var _specsTab = 'specs';
@@ -4550,7 +5427,7 @@ async function loadWeeklyClues(force) {
     var rows = _weeklyCluesItems.map(function(c, i) {
       var bCls = c.kind === 'heart_local' ? 'green' : (c.kind === 'missing_gem' ? 'blue' : '');
       var actBtn = c.kind === 'missing_gem'
-        ? '<button class="btn sm" style="flex-shrink:0" onclick="playWeeklyClueIdx(' + i + ')">在线查找</button>'
+        ? '<button class="btn sm" style="flex-shrink:0" onclick="playWeeklyClueIdx(' + i + ')">' + esc(getActiveMusicShortLabel()) + '查找</button>'
         : '<button class="btn sm gold" style="flex-shrink:0" onclick="playWeeklyClueIdx(' + i + ')">▶ 播放</button>';
       var covSrc = c.cover_url
         ? esc(c.cover_url)
@@ -4597,6 +5474,7 @@ async function boot() {
   connectWS();
   try {
     info = await api('/api/info');
+    updateMineSettingsSummary();
     if ($('libMetaHint')) {
       var parts = [];
       if (info.tracks_count) parts.push(`${info.tracks_count.toLocaleString()} 首`);

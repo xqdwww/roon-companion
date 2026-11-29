@@ -442,6 +442,7 @@ class DailyAlbumCurator:
         self.db = db
         self.bridge = bridge
         self.smart_radio = smart_radio
+        self.settings_getter = None
         self._lock = threading.Lock()
         self._state_dir = str(state_dir or os.path.dirname(db.db_path))
         os.makedirs(self._state_dir, exist_ok=True)
@@ -635,14 +636,27 @@ class DailyAlbumCurator:
                 cached["image_key"] = cand["image_key"]
             return cached
 
+        online_on = True
+        active_music_prov = "apple_music"
+        try:
+            if callable(self.settings_getter):
+                s = self.settings_getter() or {}
+                online_on = bool((s.get("online") or {}).get("editorial_enrichment", True))
+                active_music_prov = str((s.get("music") or {}).get("provider") or "apple_music").strip().lower()
+        except Exception:
+            pass
+
+        is_cjk_alb = bool(re.search(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", f"{cand['display_album']} {cand['artist']}"))
+        want_ne = online_on and (active_music_prov == "netease" or is_cjk_alb)
+
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=3) as ex:
             f_for = ex.submit(_scan_album_dir_forensics, cand["dir"], self.db)
-            f_ne = ex.submit(_fetch_netease_album_editorial, cand["display_album"], cand["artist"])
-            f_wk = ex.submit(_fetch_wiki_album_article, cand["display_album"], cand["artist"], cand["year"])
+            f_ne = ex.submit(_fetch_netease_album_editorial, cand["display_album"], cand["artist"]) if want_ne else None
+            f_wk = ex.submit(_fetch_wiki_album_article, cand["display_album"], cand["artist"], cand["year"]) if online_on else None
             forensics = f_for.result()
-            ne = f_ne.result()
-            wiki = f_wk.result()
+            ne = f_ne.result() if f_ne is not None else {"description": "", "company": "", "sub_type": "", "cover_url": ""}
+            wiki = f_wk.result() if f_wk is not None else {"lang": "", "title": "", "lead": "", "sections": {}}
 
         # Translate English Wikipedia/NetEase sections IN PARALLEL into fluent Chinese (15s -> ~2s!)
         wiki_lead_zh = ""

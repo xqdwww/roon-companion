@@ -189,6 +189,7 @@ class CompanionDB:
         self._lock = threading.Lock()
         self.indexing = False
         self.indexed_count = 0
+        self.settings_getter = None
         self._init_db()
 
     def _conn(self):
@@ -602,9 +603,29 @@ class CompanionDB:
                 pass
             return None
 
+        mode = "auto"
+        try:
+            if callable(self.settings_getter):
+                s = self.settings_getter() or {}
+                mode = str(((s.get("online") or {}).get("lyrics_fallback")) or "auto").strip().lower()
+        except Exception:
+            mode = "auto"
+        if mode == "off":
+            return None
+        if mode == "lrclib_only":
+            return _try_lrclib()
+        if mode == "netease_only":
+            return _try_netease()
         if not is_cjk:
             return _try_lrclib() or _try_netease()
         return _try_netease() or _try_lrclib()
+
+    def clear_lyrics_cache(self) -> int:
+        """Delete cached lyrics entries so tracks re-fetch on next playback."""
+        with self._lock, closing(self._conn()) as c:
+            with c:
+                cur = c.execute("DELETE FROM track_lyrics_cache")
+                return int(cur.rowcount or 0)
 
     # --- Synced Lyrics Lookup ---
     def find_lyrics(self, title: str, artist: str = "", album: str = ""):

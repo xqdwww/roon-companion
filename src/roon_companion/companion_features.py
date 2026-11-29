@@ -23,12 +23,12 @@ from pathlib import Path
 from typing import Any
 
 import mutagen
-import requests
 from mutagen.dsf import DSF
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
+from .ai_client import call_ai
 from .config import Config
 from .daily_album import GENRE_ZH
 from .lyrics_db import norm_key
@@ -71,52 +71,55 @@ MOOD_RULES = {
 }
 
 
+def _resolve_ai_cfg(cfg: Config | None, settings_mgr: Any = None) -> dict[str, Any]:
+    if settings_mgr is not None:
+        return settings_mgr.get_ai()
+    if cfg is not None and (cfg.ai_base_url or (cfg.ai_provider and cfg.ai_provider != "none")):
+        prov = (cfg.ai_provider or "").strip().lower()
+        if not prov:
+            prov = "openai_compat"
+        return {
+            "enabled": True,
+            "provider": prov,
+            "base_url": cfg.ai_base_url,
+            "api_key": cfg.ai_api_key,
+            "model": cfg.ai_model or "gpt-4o-mini",
+            "timeout_sec": 12,
+        }
+    return {"enabled": False, "provider": "none"}
+
+
+def is_ai_enabled(cfg: Config | None, settings_mgr: Any = None) -> bool:
+    ai = _resolve_ai_cfg(cfg, settings_mgr)
+    return bool(ai.get("enabled") and ai.get("provider") not in ("", "none"))
+
+
 def call_openai_compat(
-    cfg: Config,
+    cfg: Config | None,
     prompt: str,
     *,
     system: str = "",
     max_tokens: int = 420,
     timeout: int = 12,
+    settings_mgr: Any = None,
 ) -> tuple[str, str]:
-    """Call an explicitly configured OpenAI-compatible Chat Completions endpoint.
+    """Call the active configured AI provider (OpenAI-compat, Anthropic, or Gemini).
 
     Returns (text, source) where source is 'ai' or 'local' (empty text).
-    Never connects anywhere unless cfg.ai_base_url is explicitly configured.
+    Never connects anywhere unless AI is explicitly configured and enabled.
     """
-    base = (cfg.ai_base_url or "").strip().rstrip("/")
-    if not base:
+    ai_cfg = _resolve_ai_cfg(cfg, settings_mgr)
+    if not ai_cfg.get("enabled") or ai_cfg.get("provider") in ("", "none"):
         return "", "local"
-    endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    messages = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-    headers = {"Content-Type": "application/json"}
-    if cfg.ai_api_key:
-        headers["Authorization"] = f"Bearer {cfg.ai_api_key}"
-    try:
-        resp = requests.post(
-            endpoint,
-            headers=headers,
-            json={
-                "model": cfg.ai_model or "gpt-4o-mini",
-                "messages": messages,
-                "temperature": 0.3,
-                "max_tokens": max_tokens,
-            },
-            timeout=timeout,
-            allow_redirects=False,
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            txt = (
-                ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            ).strip()
-            if txt:
-                return txt, "ai"
-    except Exception:
-        pass
+    res = call_ai(
+        ai_cfg,
+        prompt,
+        system=system,
+        max_tokens=max_tokens,
+        timeout=timeout,
+    )
+    if res.get("ok") and res.get("text"):
+        return str(res["text"]), "ai"
     return "", "local"
 
 
@@ -146,6 +149,7 @@ class CompanionFeaturesEngine:
         smart_radio: Any,
         taste_analyzer: Any,
         hall_loader: Any = None,
+        settings_mgr: Any = None,
     ) -> None:
         self.cfg = cfg
         self.db = db
@@ -153,6 +157,7 @@ class CompanionFeaturesEngine:
         self.smart_radio = smart_radio
         self.taste_analyzer = taste_analyzer
         self.hall_loader = hall_loader
+        self.settings_mgr = settings_mgr
         self._lock = threading.Lock()
         self._booklet_tokens: dict[str, str] = {}
         self._cue_cache: dict[str, dict[str, Any]] = {}
@@ -610,7 +615,7 @@ class CompanionFeaturesEngine:
             steps.append(_make_step(p, len(steps) + 1, lbl, "继续深入同声场脉络，拓展馆藏聆听"))
 
         source = "local"
-        if use_ai and steps and self.cfg.ai_base_url:
+        if use_ai and steps and is_ai_enabled(self.cfg, self.settings_mgr):
             ai_prompt = (
                 "你是唱片馆策展人。请严格基于以下本地馆藏信息，为每一步写一句不超过 26 字的中文衔接理由，"
                 '绝不编造未给出的事实。只输出合法 JSON：{"reasons":["步骤1理由","步骤2理由","步骤3理由"]}\n'
@@ -620,7 +625,9 @@ class CompanionFeaturesEngine:
                     for s in steps
                 )
             )
-            raw, src = call_openai_compat(self.cfg, ai_prompt, max_tokens=260, timeout=10)
+            raw, src = call_openai_compat(
+                self.cfg, ai_prompt, max_tokens=260, timeout=10, settings_mgr=self.settings_mgr
+            )
             obj = _extract_json_obj(raw)
             if obj and isinstance(obj.get("reasons"), list):
                 for i, s in enumerate(steps):
@@ -798,13 +805,14 @@ class CompanionFeaturesEngine:
 
         thread_note = "先从手边已有的馆藏重温起，再决定要不要探索库外新碟。"
         ai_src = "local"
-        if len(clues) >= 2 and self.cfg.ai_base_url:
+        if len(clues) >= 2 and is_ai_enabled(self.cfg, self.settings_mgr):
             lines = "\n".join(f"- {c['badge']}：{c['artist']}《{c['title']}》" for c in clues)
             ai_txt, src = call_openai_compat(
                 self.cfg,
                 "请用一句 28～50 字干练中文串起以下本周听碟线索（不编造事实）：\n" + lines,
                 max_tokens=120,
                 timeout=9,
+                settings_mgr=self.settings_mgr,
             )
             ai_txt = re.sub(r"[\r\n]+", " ", ai_txt).strip().strip("「」\"'")
             if 14 <= len(ai_txt) <= 80:

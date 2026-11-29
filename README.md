@@ -16,7 +16,8 @@ A self-hosted, offline-first web remote, synced lyrics & OLED vinyl display, sma
 - **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `贝多芬第九`, `自新大陆`, `莫扎特20`, `肖邦夜曲`), 41-genre explorer, Recently Added wall, and reusable local filter bookmarks.
 - **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local radio playlists (`radio_playlists.py`) with anti-repeat rotation, pre-listen 5-album preview with lock-to-reroll, plus 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
 - **Daily Album Editorial & Taste Insights**: Daily magazine-grade album pick (`daily_album.py`) with local audio forensics (bit depth, sample rate, duration, credits) + listening momentum analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
-- **Optional Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). When enabled with a local `catalogue.json` (generated via `roon-companion scan-hall`), mounts a zero-`innerHTML` Classical & Jazz hall supporting standalone and embedded `?embed=1` views, side-by-side version compare cards, and dual timed whole-work plans with single-unit swap — with optional OpenAI-compatible AI (`AI_BASE_URL` / `AI_API_KEY`) and instant local rule fallback.
+- **Unified Settings Center & Multi-Provider Interfaces (`⚙ 设置`)**: Web-configurable 4-tab Settings Center (`AI 接口`, `网络曲库`, `播放与外观`, `系统状态`) backed by owner-only (`0600`) `runtime_settings.json` with instant hot reload, one-click connectivity tests, secret masking, SSRF URL guards, and host-change anti-exfiltration protection. Supports OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, and custom OpenAI-compatible gateways, plus 8 online music library adapters (Apple Music, NetEase Cloud Music with Desktop 3.x Base64 `orpheus://` & iOS deep links, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom URL template).
+- **Optional Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). When enabled with a local `catalogue.json` (generated via `roon-companion scan-hall`), mounts a zero-`innerHTML` Classical & Jazz hall supporting standalone and embedded `?embed=1` views, side-by-side version compare cards, and dual timed whole-work plans with single-unit swap — powered by the unified AI provider with instant local rule fallback.
 - **Read-Only Roon Artwork Audit & Curation Skill**: Includes [`tools/roon_image_audit.py`](tools/roon_image_audit.py) for auditing missing Artist/Composer/Album portraits directly via the Roon Extension API, and [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) documenting the 8-step reversible Roon library workflow.
 
 ---
@@ -72,9 +73,12 @@ Environment variables override values in `config.json` (pointed to by `ROON_CONF
 | `max_volume` | `ROON_MAX_VOLUME` | `80` | Global volume ceiling (%) enforced by Companion |
 | `access_token` | `ROON_ACCESS_TOKEN` | `""` | Bearer token (>=24 chars) required when binding non-loopback |
 | `allow_lan_no_auth` | `ROON_ALLOW_LAN_NO_AUTH` | `false` | Explicitly allow unauthenticated LAN binding (home network only) |
+| `settings_readonly` | `ROON_SETTINGS_READONLY` | `false` | Lock all server-side Web UI settings changes to read-only |
+| `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | Explicitly allow editing AI / sensitive music endpoints under unauthenticated LAN mode |
 | `hall_enabled` | `CONCERT_HALL_ENABLED` | `false` | Mount optional Concert Hall at `/hall-app/` |
 | `hall_catalogue` | `CONCERT_CATALOGUE` | `null` | Path to user-owned Concert Hall `catalogue.json` |
-| `ai_base_url`, `ai_api_key`, `ai_model` | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `""`, `""`, `gpt-4o-mini` | Optional OpenAI-compatible endpoint for Concert Hall notes & trails (offline rule fallback when unset) |
+| `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI provider preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model (offline rule fallback when unset) |
+| `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | Default online catalog adapter (`apple_music`/`netease`/`deezer`/`spotify`/`tidal`/`qobuz`/`qq_music`/`custom`), storefront country, and open mode (`web`/`app_uri`) |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional custom JSON list of online radio stations |
 
 ### LAN Security · 局域网安全
@@ -82,6 +86,7 @@ Environment variables override values in `config.json` (pointed to by `ROON_CONF
 - Binding to `127.0.0.1` rejects untrusted `Host` headers (`403`).
 - Binding to `0.0.0.0` (or a LAN IP) **fails closed** unless you set a random `ROON_ACCESS_TOKEN` (>= 24 characters) or explicitly opt into `ROON_ALLOW_LAN_NO_AUTH=true` on a trusted private home LAN.
 - When `ROON_ACCESS_TOKEN` is active, all `/api/*`, `/hall-app/api/*`, and `/ws` routes require the token; the web UI prompts once and stores it only in browser `sessionStorage`.
+- Under unauthenticated LAN mode (`ROON_ALLOW_LAN_NO_AUTH=true` without `ROON_ACCESS_TOKEN`), editing AI endpoints or sensitive music credentials via Web UI is locked (`403`) unless you explicitly opt into `ROON_ALLOW_LAN_SETTINGS_WRITE=true`. Environment-pinned settings are always read-only in the Web UI.
 
 ---
 
@@ -120,7 +125,10 @@ python tools/roon_image_audit.py --output roon_live_audit.json
 
 ```text
 src/roon_companion/
-├── app.py                  # FastAPI routes, WebSocket push, access guard, artwork proxy
+├── app.py                  # FastAPI routes, WebSocket push, settings API, access guard, artwork proxy
+├── ai_client.py            # Unified AI client (OpenAI-compat, Anthropic, Gemini) + circuit breaker
+├── music_catalog.py        # 8-platform online music catalog & deep-link adapter (incl. NetEase 3.x)
+├── settings_manager.py     # Thread-safe 0600 runtime settings store, secret masking, SSRF/host guards
 ├── bridge.py               # Thread-safe Roon API bridge, 0600 token storage, sleep/alarm scheduler
 ├── config.py               # Explicit JSON + ENV configuration & validation
 ├── hall.py                 # Optional Concert Hall router, AI compare/dual-plan, scan-hall CLI
