@@ -1,0 +1,61 @@
+name: Bug Report · 缺陷报告
+description: Report a reproducible setup, playback, lyrics sync, or legacy tablet issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping test **Roon Companion**! Please include your Core setup and browser/tablet details so we can reproduce the issue quickly.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area · 问题模块
+      options:
+        - Setup & Roon Extension Pairing · 安装与配对
+        - Synced Lyrics & Display (/display) · 歌词同步与黑胶副屏
+        - Legacy Tablet / Browser UI · 旧 iPad 与浏览器兼容
+        - Playback Control & Volume Guard · 播控与音量保护
+        - Smart Radio & Library Search · 随心听与曲库检索
+        - Settings Center / AI / Online Catalog · 设置中心与接口
+        - Concert Hall (/hall-app/) · 音乐厅
+        - Other · 其他
+    validations:
+      required: true
+  - type: input
+    id: core_env
+    attributes:
+      label: Roon Core & Host Environment · Roon Core 与运行环境
+      placeholder: "e.g., Roon ROCK on NUC + Companion on macOS 15 / Python 3.12"
+    validations:
+      required: true
+  - type: input
+    id: client_env
+    attributes:
+      label: Browser & Device · 浏览器与终端设备
+      placeholder: "e.g., iPad Mini 2 (iOS 12.5.8 Safari) / Chrome 131 on macOS"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce · 复现步骤
+      placeholder: |
+        1. Start roon-companion with ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior · 预期与实际结果
+      placeholder: "Describe what you expected to happen and what happened instead."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Console Errors (optional · redact private tokens/IPs)
+      placeholder: "Paste relevant Python traceback or browser console error here."
+      render: text

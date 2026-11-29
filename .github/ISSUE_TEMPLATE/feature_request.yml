@@ -1,0 +1,24 @@
+name: Feature Request · 功能建议
+description: Suggest an improvement or new capability for Roon Companion
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What listening workflow or problem does this solve? · 解决什么使用场景？
+      placeholder: "Describe the real listening scenario or friction you ran into."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution · 期望方案
+      placeholder: "How should this work while staying offline-first and legacy-iPad friendly?"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context · 补充信息（可选）
+      placeholder: "Mockups, reference setups, or related Roon features."

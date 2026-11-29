@@ -1,0 +1,196 @@
+<div align="center">
+
+# Roon Companion · 离线全能伴侣
+
+**面向 Roon Core 的自托管 Web 遥控器 — 集双语实时滚动歌词、OLED 黑胶副屏与离线本地曲库伴侣于一体。**
+
+[![CI](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml)
+[![Legacy iPad Ready](https://img.shields.io/badge/前端兼容-ES2018%20%2F%20iOS%2012.5%2B-c69c3a.svg)](#核心特性)
+
+[English](README.md) · **简体中文**
+
+</div>
+
+---
+
+在任意浏览器中完成 Roon 多音区播控，把闲置旧平板（甚至 **iOS 12.5.8 的老款 iPad Mini 2**）变成床头/桌面的黑胶歌词副屏，并用智能整专电台与中英双语古典检索探索你的本地无损曲库。**核心播控与本地曲库能力 100% 本地离线运行**；在线电台、联网歌词补全、流媒体找碟和 AI 导聆均为完全可选项，可在网页设置中心一键开关。
+
+| 主遥控界面（`/`）· 曜石黑 | OLED 黑胶歌词副屏（`/display`） |
+| :---: | :---: |
+| ![主遥控界面与双语滚动歌词](docs/screenshots/remote-play-dark.png) | ![OLED 黑胶旋转唱片与远距双语歌词副屏](docs/screenshots/display-vinyl.png) |
+
+<details>
+<summary>展开查看暖纸白浅色主题与统一设置中心（<code>⚙ 设置</code>）</summary>
+<br>
+<p align="center">
+  <img src="docs/screenshots/settings-light.png" alt="暖纸白浅色模式与统一设置中心弹窗" width="84%">
+</p>
+</details>
+
+> [!NOTE]
+> **诚征早期实测反馈！** 如果你使用不同的 Roon Core 部署环境（ROCK、macOS、Linux、NAS、Docker）、旧平板或浏览器，非常欢迎试跑并告诉我们真实体验，尤其关注以下三点：
+> 1. **安装与配对是否顺畅**：Python 依赖安装及 Roon 扩展授权流程在你的 Core 上是否顺利？
+> 2. **歌词同步是否准确**：本地内嵌标签、`.lrc` 歌词与双语译文在你的曲库上对轴是否精准？
+> 3. **旧 iPad 与跨浏览器兼容**：在旧版 Safari 或不同设备屏幕上的排版、深浅色切换及断线重连是否稳定？
+>
+> 可复现问题请提交至 [**Issues（缺陷报告）**](https://github.com/xqdwww/roon-companion/issues/new/choose)；环境适配经验、功能建议与讨论欢迎发到 [**Discussions（社区讨论）**](https://github.com/xqdwww/roon-companion/discussions)。
+
+---
+
+## 三步快速上手
+
+环境要求：**Python 3.11+**。
+
+```bash
+git clone https://github.com/xqdwww/roon-companion.git
+cd roon-companion
+python -m pip install -e .
+cp config.example.json config.json
+```
+
+1. **配置你的 Roon Core**（编辑 `config.json`，已加入 `.gitignore`）：
+
+   ```json
+   {
+     "bind": "127.0.0.1",
+     "port": 8899,
+     "roon_host": "auto",
+     "roon_port": 9100,
+     "music_root": "/path/to/your/music",
+     "max_volume": 80
+   }
+   ```
+
+   *（如果只想先体验遥控器 + 黑胶副屏，`music_root` 可保持 `null`；`roon_host` 填你的 Roon Core 主机名/IP，或填 `"auto"` 自动局域网发现。）*
+
+2. **启动服务并在 Roon 内授权**：
+
+   ```bash
+   roon-companion
+   ```
+
+   打开 Roon 客户端 → **设置 → 扩展（Extensions）→ 启用** `Roon Companion`。配对令牌会以 `0600` 仅属主可读权限原子保存至 `state_dir`。
+
+3. **浏览器直连使用**：
+   - 主控台：`http://127.0.0.1:8899`
+   - OLED 黑胶歌词副屏：`http://127.0.0.1:8899/display`
+
+> 想先看界面再配对？将 `roon_host` 留空直接启动 `roon-companion`，即可零扫描、零外联预览完整页面。
+
+---
+
+## 本地必选 vs. 可选增强功能一览
+
+| 层级 | 所需条件 | 可用能力 |
+| --- | --- | --- |
+| **1. 核心遥控** *(开箱即用)* | 仅需连接 Roon Core | 多音区播控、队列管理、分设备音量上限防误触、渐弱睡眠定时、音乐闹钟、OLED 黑胶副屏、深浅色主题、iOS 快捷指令单链接口（`/api/quick/*`） |
+| **2. 本地曲库增强** *(可选)* | 配置 `music_root` | 无损文件内嵌歌词（FLAC/MP4/MP3/DSF）与 `.lrc` 解析、本地母带规格与随碟 PDF 册查看、6 维离线智能整专电台、11 个原生 `.m3u8` 轮换歌单、中英双语古典检索引擎、每日一碟取证、可选古典/爵士音乐厅（`/hall-app/`） |
+| **3. 联网与 AI 接口** *(可选，网页 `⚙ 设置` 配置)* | 在设置弹窗中按需开启 | 统一 AI 接口（OpenAI / Anthropic Claude / Google Gemini / DeepSeek / OpenRouter / Ollama / 通用 OpenAI 兼容网关）、8 平台网络音乐库（Apple Music / 网易云音乐 / Deezer / Spotify / Tidal / Qobuz / QQ 音乐 / 自定义模板）、LRCLIB/网易云歌词补全、精选无损网络电台 |
+
+---
+
+## 核心特性
+
+- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS + 严格 **ES2018** JavaScript，内置 WebSocket + HTTP 自动轮询降级及手动深浅色切换，在 **iPad Mini 2（iOS 12.5.8 Safari）** 上同样流畅运行。
+- **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。独立 `/display` 副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
+- **统一设置中心（`⚙ 设置`）**：4 组运行时配置（**AI 接口**、**网络曲库**、**播放与外观**、**系统状态**）以 `0600` 原子写入 `state_dir/runtime_settings.json`，改完即时热生效；提供一键连通性测试、密钥脱敏、SSRF URL 校验与切换主机防密钥外泄保护。
+- **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。
+- **智能整专电台与 11 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、11 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`）、播前 5 碟预览与锁定重抽，外加 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
+- **每日一碟导赏与听歌品味动向**：每日精选专辑与本地母带规格/演职员取证（`daily_album.py`）、近期听歌趋势与库外同脉络探索（`taste_analyzer.py`）、本周三条线索、路径沙箱隔离的随碟册预览，以及三步馆藏延伸漫游（`companion_features.py`）。
+- **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。
+- **只读 Roon 头像/封面审计工具**：附带 [`tools/roon_image_audit.py`](tools/roon_image_audit.py) 直接通过 Roon Extension API 扫描缺失头像与封面的艺人/作曲家/专辑，以及 [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) 整理规范。
+
+---
+
+## 配置项说明
+
+环境变量优先级高于 `config.json`（由 `ROON_CONFIG` 指定，默认 `./config.json`），且通过环境变量锁定的字段在网页端自动呈只读状态：
+
+| JSON 字段 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `bind`, `port` | `ROON_BIND`, `ROON_PORT` | `127.0.0.1`, `8899` | Web 服务监听地址与端口 |
+| `roon_host`, `roon_port` | `ROON_HOST`, `ROON_CORE_PORT` | `""`, `9100` | Roon Core 主机名或 IP（`"auto"` 开启局域网 UDP 发现） |
+| `state_dir` | `ROON_STATE_DIR` | `~/.local/state/roon-companion` | 私有 SQLite 数据库、`0600` 配对令牌与 `runtime_settings.json` 目录 |
+| `music_root` | `ROON_MUSIC_ROOT` | `null` | 可选本地音乐根目录（用于内嵌歌词、规格取证、随碟册与本地电台） |
+| `music_zones` | `ROON_MUSIC_ZONES` | 自动识别 | 可选曲库分区子目录列表（逗号分隔或数组） |
+| `default_zone` | `ROON_DEFAULT_ZONE` | `""` | 默认 Roon 音区名称或 ID |
+| `max_volume` | `ROON_MAX_VOLUME` | `80` | 全局最大音量硬上限（%） |
+| `access_token` | `ROON_ACCESS_TOKEN` | `""` | 非本机监听时强制要求的 Bearer 令牌（不少于 24 位） |
+| `allow_lan_no_auth` | `ROON_ALLOW_LAN_NO_AUTH` | `false` | 显式允许在可信家庭局域网内免鉴权直连 |
+| `settings_readonly` | `ROON_SETTINGS_READONLY` | `false` | 锁定网页端所有服务端设置修改为只读 |
+| `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | 局域网免鉴权模式下是否显式允许修改 AI 及敏感曲库接口 |
+| `hall_enabled`, `hall_catalogue` | `CONCERT_HALL_ENABLED`, `CONCERT_CATALOGUE` | `false`, `null` | 启用 `/hall-app/` 音乐厅及对应的本地 `catalogue.json` 路径 |
+| `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | 可选 AI 服务商预设、端点、密钥与模型（未配置时自动走本地规则） |
+| `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | 默认网络曲库平台、区服及打开方式（`web` 网页 / `app_uri` 客户端 App） |
+| `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | 内置列表 | 可选自定义在线电台 JSON 文件路径 |
+
+### 局域网安全边界
+
+- 监听 `127.0.0.1` 时自动拦截非本机 `Host` 请求头（`403`）。
+- 监听 `0.0.0.0` 或局域网地址时默认 **安全拒止（fail closed）**，除非配置不少于 24 位的 `ROON_ACCESS_TOKEN`，或仅在受信任的家庭内网显式启用 `ROON_ALLOW_LAN_NO_AUTH=true`。
+- 启用 `ROON_ACCESS_TOKEN` 后，所有 `/api/*`、`/hall-app/api/*` 与 `/ws` 均需令牌鉴权，网页端仅存 `sessionStorage`。
+- 在局域网免鉴权模式下，AI 接口与敏感曲库凭据默认锁定不可通过网页修改（`403`），需配置令牌或显式开启 `ROON_ALLOW_LAN_SETTINGS_WRITE=true`。
+
+---
+
+## 可选音乐厅与封面审计
+
+从任意本地古典或爵士文件夹生成经校验的 `catalogue.json`（请勿放入 Git 仓库）：
+
+```bash
+roon-companion scan-hall /path/to/Classical --output ~/.local/state/roon-companion/hall_catalogue.json
+CONCERT_HALL_ENABLED=true CONCERT_CATALOGUE=~/.local/state/roon-companion/hall_catalogue.json roon-companion
+```
+
+只读扫描 Roon 曲库中缺失的艺术家、作曲家与专辑图片：
+
+```bash
+python tools/roon_image_audit.py --output roon_live_audit.json
+```
+
+---
+
+## 架构概览
+
+```text
+src/roon_companion/
+├── app.py                  # FastAPI 路由、WebSocket 推送、设置 API、鉴权中间件、封面代理
+├── ai_client.py            # 统一 AI 适配层（OpenAI 兼容 / Anthropic / Gemini）与短时熔断
+├── music_catalog.py        # 8 平台在线音乐库检索与深度链接适配器
+├── settings_manager.py     # 线程安全 0600 运行配置存储、密钥脱敏与 SSRF/防外泄校验
+├── bridge.py               # 线程安全 Roon API 桥接、0600 令牌存储、睡眠定时与闹钟调度
+├── config.py               # 显式 JSON + 环境变量配置加载与校验
+├── hall.py                 # 可选音乐厅路由、版本对比卡、双方案排单与 scan-hall CLI
+├── lyrics_db.py            # SQLite 索引、内嵌/LRC/在线歌词、红心收藏、闹钟与播放历史
+├── classical_search.py     # 中英双语古典作品与作曲家检索引擎
+├── smart_radio.py          # 6 维离线专辑亲和度续播引擎
+├── radio_playlists.py      # 11 个原生 Roon .m3u8 电台歌单生成器
+├── daily_album.py          # 每日一碟导赏与本地音频母带取证
+├── taste_analyzer.py       # 听歌品味走势分析与库外新碟挖掘
+├── companion_features.py   # 录音规格、沙箱随碟册、三步馆藏漫游、器乐线索与本周三线索
+└── static/
+    ├── index.html          # 主控台（严守 ES2018，深浅双色，桌面/iPad/手机自适应）
+    ├── display.html        # OLED 黑胶转盘与远距双语歌词副屏
+    └── live_radio_stations.json
+```
+
+---
+
+## 本地开发与发布门禁
+
+```bash
+python -m pip install -e '.[dev]'
+python tools/privacy_scan.py
+ruff check .
+python -m compileall -q src tests tools
+python -m pytest -q
+```
+
+`tools/privacy_scan.py` 会同时扫描当前工作区与**全部可达 Git 历史对象及提交信息**，对私人路径、私网 IP 字面量、凭据、音频/数据库文件及运行状态目录一律拒止（仅放行经审计的 `docs/screenshots/*.png` 合成演示截图）。
+
+---
+
+> 独立开源社区项目，采用 **GPL-2.0-or-later** 协议，与 Roon Labs 无任何隶属关系。  
+> 配套曲库整理工具：[xqdwww/music-library-organizer](https://github.com/xqdwww/music-library-organizer) · 另见 [docs/provenance.md](docs/provenance.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[SECURITY.md](SECURITY.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

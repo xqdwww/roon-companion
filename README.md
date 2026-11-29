@@ -1,119 +1,150 @@
-# Roon Companion · 离线全能伴侣
+<div align="center">
 
-A self-hosted, offline-first web remote, synced lyrics & OLED vinyl display, smart radio engine, and optional Classical & Jazz Concert Hall for your **Roon Core** — built with **zero frontend build step** and **strict ES2018 JavaScript** so even legacy iPads (iPad Mini 2 / iOS 12.5.8 Safari) work smoothly.
+# Roon Companion
 
-一款面向 **Roon Core** 的离线优先局域网全能伴侣：集多区播控、实时双语滚动歌词、OLED 黑胶远距副屏、智能整专电台、每日一碟导赏、中英双语古典检索引擎与可选内嵌古典/爵士音乐厅于一体。**零前端构建依赖，严格 ES2018 语法兼容**，连 iOS 12.5.8 的老旧 iPad Mini 2 也能原生流畅运行。
+**A self-hosted web remote for Roon Core — with synced bilingual lyrics, an OLED vinyl second screen, and an offline-first music library companion.**
 
-> Independent community project licensed under **GPL-2.0-or-later**; not affiliated with Roon Labs.  
-> Related library curation project: [xqdwww/music-library-organizer](https://github.com/xqdwww/music-library-organizer).
+[![CI](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml)
+[![Legacy iPad Ready](https://img.shields.io/badge/Frontend-ES2018%20%2F%20iOS%2012.5%2B-c69c3a.svg)](#highlights)
 
----
+**English** · [简体中文](README.zh-CN.md)
 
-## Highlights · 核心特性
-
-- **Multi-Zone Web Remote (`/`)**: Responsive desktop/iPad split-pane & mobile UI with Warm Paper Light and Deep Slate Dark themes, real-time WebSocket + polling sync, queue control, per-output max volume guard, sleep timer fade-out, music alarm clock, and one-URL iOS Shortcuts / Siri endpoints (`/api/quick/*`).
-- **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Embedded FLAC/MP4/MP3/DSF lyrics + `.lrc` parser (with bilingual lines, `[offset:]`, and corrupt-payload filtering) + public LRCLIB fallback. Dedicated `/display` page with spinning vinyl & animated tonearm, far-field font presets, burn-in pixel shift, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
-- **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `贝多芬第九`, `自新大陆`, `莫扎特20`, `肖邦夜曲`), 41-genre explorer, Recently Added wall, and reusable local filter bookmarks.
-- **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local radio playlists (`radio_playlists.py`) with anti-repeat rotation, pre-listen 5-album preview with lock-to-reroll, plus 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
-- **Daily Album Editorial & Taste Insights**: Daily magazine-grade album pick (`daily_album.py`) with local audio forensics (bit depth, sample rate, duration, credits) + listening momentum analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
-- **Unified Settings Center & Multi-Provider Interfaces (`⚙ 设置`)**: Web-configurable 4-tab Settings Center (`AI 接口`, `网络曲库`, `播放与外观`, `系统状态`) backed by owner-only (`0600`) `runtime_settings.json` with instant hot reload, one-click connectivity tests, secret masking, SSRF URL guards, and host-change anti-exfiltration protection. Supports OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, and custom OpenAI-compatible gateways, plus 8 online music library adapters (Apple Music, NetEase Cloud Music with Desktop 3.x Base64 `orpheus://` & iOS deep links, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom URL template).
-- **Optional Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). When enabled with a local `catalogue.json` (generated via `roon-companion scan-hall`), mounts a zero-`innerHTML` Classical & Jazz hall supporting standalone and embedded `?embed=1` views, side-by-side version compare cards, and dual timed whole-work plans with single-unit swap — powered by the unified AI provider with instant local rule fallback.
-- **Read-Only Roon Artwork Audit & Curation Skill**: Includes [`tools/roon_image_audit.py`](tools/roon_image_audit.py) for auditing missing Artist/Composer/Album portraits directly via the Roon Extension API, and [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) documenting the 8-step reversible Roon library workflow.
+</div>
 
 ---
 
-## Quick Start · 快速开始
+Control multi-zone playback from any browser, turn an old tablet (even an **iPad Mini 2 on iOS 12.5.8**) into a dedicated now-playing vinyl & lyrics display, and explore your local music collection with smart album radio and bilingual classical search. **Core playback and local library tools run 100% locally** — online radio, lyrics fallback, streaming catalog search, and AI guides are completely optional and configurable in the Web UI.
+
+| Main Web Remote (`/`) · Deep Slate Dark | OLED Vinyl Second Screen (`/display`) |
+| :---: | :---: |
+| ![Main Web Remote with synced bilingual lyrics](docs/screenshots/remote-play-dark.png) | ![OLED Vinyl Second Screen with animated tonearm and far-field lyrics](docs/screenshots/display-vinyl.png) |
+
+<details>
+<summary>Preview Warm Paper Light mode & built-in Settings Center (<code>⚙ Settings</code>)</summary>
+<br>
+<p align="center">
+  <img src="docs/screenshots/settings-light.png" alt="Warm Paper Light theme and unified Settings Center modal" width="84%">
+</p>
+</details>
+
+> [!NOTE]
+> **Looking for early testers!** If you run Roon on a different Core setup (ROCK, macOS, Linux, NAS, Docker), tablet, or browser, your real-world feedback is hugely appreciated — especially on three things:
+> 1. **Setup & pairing** — did installation and Roon Extension authorization go smoothly on your Core?
+> 2. **Lyrics sync** — do embedded tags, `.lrc` sidecars, and bilingual lines track timing accurately on your files?
+> 3. **Legacy tablets & browsers** — how do the layout, dark/light themes, and WebSocket/polling sync behave on older iPads or different browsers?
+>
+> Please [**report a reproducible bug in Issues**](https://github.com/xqdwww/roon-companion/issues/new/choose) or [**share setup notes & ideas in Discussions**](https://github.com/xqdwww/roon-companion/discussions).
+
+---
+
+## Quick Start · 3 Steps
 
 Requires **Python 3.11+**.
 
 ```bash
+git clone https://github.com/xqdwww/roon-companion.git
+cd roon-companion
 python -m pip install -e .
 cp config.example.json config.json
 ```
 
-Edit `config.json` (excluded from Git):
+1. **Point to your Roon Core** in `config.json` (git-ignored):
 
-```json
-{
-  "bind": "127.0.0.1",
-  "port": 8899,
-  "roon_host": "roon-core.local",
-  "roon_port": 9100,
-  "music_root": "/path/to/your/music",
-  "max_volume": 80
-}
-```
+   ```json
+   {
+     "bind": "127.0.0.1",
+     "port": 8899,
+     "roon_host": "auto",
+     "roon_port": 9100,
+     "music_root": "/path/to/your/music",
+     "max_volume": 80
+   }
+   ```
 
-Start the server:
+   *(Leave `music_root` as `null` if you only want remote control + OLED display; set `roon_host` to your Core hostname/IP or `"auto"` for LAN UDP discovery.)*
 
-```bash
-roon-companion
-```
+2. **Start the server and authorize in Roon**:
 
-1. Open `http://127.0.0.1:8899` (main console) or `http://127.0.0.1:8899/display` (OLED vinyl display).
-2. On first connection, authorize **Roon Companion** inside Roon under `Settings -> Extensions -> Enable`.
-3. Your pairing token is written atomically with `0600` owner-only permissions inside `state_dir`.
+   ```bash
+   roon-companion
+   ```
 
-> Without `roon_host` set, the UI still launches cleanly so you can inspect the interface; no network discovery or library scan runs at module import time. Set `"roon_host": "auto"` to enable LAN UDP discovery for your Roon Core.
+   Open Roon → **Settings → Extensions → Enable** next to **Roon Companion**. Your pairing token is saved atomically with `0600` owner-only permissions inside `state_dir`.
+
+3. **Open in any browser**:
+   - Main console: `http://127.0.0.1:8899`
+   - OLED vinyl second screen: `http://127.0.0.1:8899/display`
+
+> Want to preview the UI before pairing? Run `roon-companion` with `roon_host` left empty — the interface starts cleanly without scanning or probing your network.
 
 ---
 
-## Configuration · 配置项
+## What Works Locally vs. What Is Optional
 
-Environment variables override values in `config.json` (pointed to by `ROON_CONFIG`, default `./config.json`):
+| Tier | What You Need | Features Unlocked |
+| --- | --- | --- |
+| **1. Core Remote** *(default)* | Roon Core only | Multi-zone playback, queue control, per-output max volume guard, sleep timer fade-out, music alarms, OLED vinyl display, Warm Paper Light / Deep Slate Dark themes, iOS Shortcuts endpoints (`/api/quick/*`) |
+| **2. Local Library** *(optional)* | Set `music_root` | Embedded lossless lyrics (FLAC/MP4/MP3/DSF) & `.lrc` parser, Hi-Fi recording specs & PDF booklet viewer, 6-dimension offline smart album radio, 11 curated local `.m3u8` stations, bilingual Chinese/English classical search, Daily Album audio forensics, optional Concert Hall (`/hall-app/`) |
+| **3. Online & AI Add-Ons** *(optional, in `⚙ Settings`)* | Toggle / configure in Web UI | Unified AI interface (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, OpenAI-compatible gateways), 8 online music catalog adapters (Apple Music, NetEase Cloud Music, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom), LRCLIB/NetEase lyrics fallback, curated Hi-Fi live radio |
+
+---
+
+## Highlights
+
+- **Zero-Build, Legacy iPad Compatible Frontend**: Pure HTML/CSS + strict ES2018 JavaScript with WebSocket + automatic HTTP polling fallback and manual theme switching — tested smoothly down to **iPad Mini 2 (iOS 12.5.8 Safari)**.
+- **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Dedicated `/display` mode features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
+- **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
+- **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `Beethoven 9`, `贝多芬第九`, `自新大陆`, `Chopin Nocturnes`), 41-genre explorer, Recently Added wall, and reusable filter bookmarks.
+- **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation, 5-album pre-listen preview with lock-to-reroll, plus 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
+- **Daily Album Editorial & Listening Insights**: Daily album spotlight (`daily_album.py`) with local bit-depth / sample-rate / credit forensics, listening trend analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
+- **Optional Classical & Jazz Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). Generate a local `catalogue.json` via `roon-companion scan-hall` to unlock standalone or embedded (`?embed=1`) browsing, side-by-side version comparisons, and dual timed whole-work listening plans with single-unit swap.
+- **Read-Only Roon Artwork Audit & Library Workflow**: Includes [`tools/roon_image_audit.py`](tools/roon_image_audit.py) to audit missing Artist/Composer/Album artwork via the Roon Extension API, plus [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md).
+
+---
+
+## Configuration
+
+Environment variables override values in `config.json` (selected via `ROON_CONFIG`, default `./config.json`) and are locked read-only in the Web UI:
 
 | JSON key | Environment variable | Default | Purpose |
 | --- | --- | --- | --- |
 | `bind`, `port` | `ROON_BIND`, `ROON_PORT` | `127.0.0.1`, `8899` | Web server listen host & port |
 | `roon_host`, `roon_port` | `ROON_HOST`, `ROON_CORE_PORT` | `""`, `9100` | Roon Core hostname/IP (`"auto"` for UDP discovery) |
-| `state_dir` | `ROON_STATE_DIR` | `~/.local/state/roon-companion` | Private SQLite DB, pairing token (`0600`), caches |
-| `music_root` | `ROON_MUSIC_ROOT` | `null` | Optional local music library root for embedded lyrics, specs, booklets, and local `.m3u8` radio |
-| `music_zones` | `ROON_MUSIC_ZONES` | auto-detected | Optional comma-separated/list partition subfolders inside `music_root` |
+| `state_dir` | `ROON_STATE_DIR` | `~/.local/state/roon-companion` | Private SQLite DB, pairing token (`0600`), `runtime_settings.json` (`0600`), caches |
+| `music_root` | `ROON_MUSIC_ROOT` | `null` | Optional local music library root for embedded lyrics, specs, booklets, and `.m3u8` radio |
+| `music_zones` | `ROON_MUSIC_ZONES` | auto-detected | Optional comma-separated/list partition folders inside `music_root` |
 | `default_zone` | `ROON_DEFAULT_ZONE` | `""` | Preferred Roon zone display name or ID |
-| `max_volume` | `ROON_MAX_VOLUME` | `80` | Global volume ceiling (%) enforced by Companion |
-| `access_token` | `ROON_ACCESS_TOKEN` | `""` | Bearer token (>=24 chars) required when binding non-loopback |
-| `allow_lan_no_auth` | `ROON_ALLOW_LAN_NO_AUTH` | `false` | Explicitly allow unauthenticated LAN binding (home network only) |
+| `max_volume` | `ROON_MAX_VOLUME` | `80` | Hard global volume ceiling (%) enforced by Companion |
+| `access_token` | `ROON_ACCESS_TOKEN` | `""` | Bearer token (`>= 24` chars) required when binding non-loopback |
+| `allow_lan_no_auth` | `ROON_ALLOW_LAN_NO_AUTH` | `false` | Explicitly allow unauthenticated LAN binding (trusted home network only) |
 | `settings_readonly` | `ROON_SETTINGS_READONLY` | `false` | Lock all server-side Web UI settings changes to read-only |
-| `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | Explicitly allow editing AI / sensitive music endpoints under unauthenticated LAN mode |
-| `hall_enabled` | `CONCERT_HALL_ENABLED` | `false` | Mount optional Concert Hall at `/hall-app/` |
-| `hall_catalogue` | `CONCERT_CATALOGUE` | `null` | Path to user-owned Concert Hall `catalogue.json` |
-| `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI provider preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model (offline rule fallback when unset) |
+| `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | Explicitly allow editing AI / sensitive catalog endpoints under unauthenticated LAN mode |
+| `hall_enabled`, `hall_catalogue` | `CONCERT_HALL_ENABLED`, `CONCERT_CATALOGUE` | `false`, `null` | Mount optional Concert Hall at `/hall-app/` with your local `catalogue.json` |
+| `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | Default online catalog adapter (`apple_music`/`netease`/`deezer`/`spotify`/`tidal`/`qobuz`/`qq_music`/`custom`), storefront country, and open mode (`web`/`app_uri`) |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional custom JSON list of online radio stations |
 
-### LAN Security · 局域网安全
+### LAN Security
 
 - Binding to `127.0.0.1` rejects untrusted `Host` headers (`403`).
-- Binding to `0.0.0.0` (or a LAN IP) **fails closed** unless you set a random `ROON_ACCESS_TOKEN` (>= 24 characters) or explicitly opt into `ROON_ALLOW_LAN_NO_AUTH=true` on a trusted private home LAN.
-- When `ROON_ACCESS_TOKEN` is active, all `/api/*`, `/hall-app/api/*`, and `/ws` routes require the token; the web UI prompts once and stores it only in browser `sessionStorage`.
-- Under unauthenticated LAN mode (`ROON_ALLOW_LAN_NO_AUTH=true` without `ROON_ACCESS_TOKEN`), editing AI endpoints or sensitive music credentials via Web UI is locked (`403`) unless you explicitly opt into `ROON_ALLOW_LAN_SETTINGS_WRITE=true`. Environment-pinned settings are always read-only in the Web UI.
+- Binding to `0.0.0.0` (or a LAN IP) **fails closed** unless you configure `ROON_ACCESS_TOKEN` (`>= 24` chars) or explicitly opt into `ROON_ALLOW_LAN_NO_AUTH=true` on a trusted private home network.
+- When `ROON_ACCESS_TOKEN` is active, all `/api/*`, `/hall-app/api/*`, and `/ws` routes require the token; the Web UI prompts once and stores it only in browser `sessionStorage`.
+- Under unauthenticated LAN mode (`ROON_ALLOW_LAN_NO_AUTH=true` without `ROON_ACCESS_TOKEN`), editing AI endpoints or sensitive music credentials via Web UI is locked (`403`) unless you explicitly enable `ROON_ALLOW_LAN_SETTINGS_WRITE=true`.
 
 ---
 
-## Optional Concert Hall · 可选古典与爵士音乐厅
+## Optional Concert Hall & Artwork Audit
 
 Generate a validated `catalogue.json` from any local Classical or Jazz folder (keep it outside Git):
 
 ```bash
 roon-companion scan-hall /path/to/Classical --output ~/.local/state/roon-companion/hall_catalogue.json
+CONCERT_HALL_ENABLED=true CONCERT_CATALOGUE=~/.local/state/roon-companion/hall_catalogue.json roon-companion
 ```
 
-Enable it in `config.json` or via environment variables:
-
-```bash
-CONCERT_HALL_ENABLED=true \
-CONCERT_CATALOGUE=~/.local/state/roon-companion/hall_catalogue.json \
-roon-companion
-```
-
-- Access standalone at `/hall-app/` or directly from Tab 4 (`音乐厅`) inside the main Companion console.
-- Malformed or symlinked catalogue files fail closed (`{"albums": []}`). All rendered strings use `textContent` (zero `innerHTML`).
-
----
-
-## Read-Only Artwork Audit Tool · Roon 头像与封面审计
-
-Inspect which Artists, Composers, and Albums currently lack artwork inside your live Roon database:
+Audit missing Artist, Composer, and Album artwork inside your live Roon database (read-only):
 
 ```bash
 python tools/roon_image_audit.py --output roon_live_audit.json
@@ -121,17 +152,17 @@ python tools/roon_image_audit.py --output roon_live_audit.json
 
 ---
 
-## Architecture · 架构概览
+## Architecture
 
 ```text
 src/roon_companion/
 ├── app.py                  # FastAPI routes, WebSocket push, settings API, access guard, artwork proxy
 ├── ai_client.py            # Unified AI client (OpenAI-compat, Anthropic, Gemini) + circuit breaker
-├── music_catalog.py        # 8-platform online music catalog & deep-link adapter (incl. NetEase 3.x)
+├── music_catalog.py        # 8-platform online music catalog & deep-link adapter
 ├── settings_manager.py     # Thread-safe 0600 runtime settings store, secret masking, SSRF/host guards
 ├── bridge.py               # Thread-safe Roon API bridge, 0600 token storage, sleep/alarm scheduler
 ├── config.py               # Explicit JSON + ENV configuration & validation
-├── hall.py                 # Optional Concert Hall router, AI compare/dual-plan, scan-hall CLI
+├── hall.py                 # Optional Concert Hall router, compare/dual-plan, scan-hall CLI
 ├── lyrics_db.py            # SQLite index, embedded/LRC/LRCLIB lyrics, favorites, alarms, history
 ├── classical_search.py     # Bilingual Chinese/English classical work & composer search index
 ├── smart_radio.py          # 6-dimension offline album affinity engine
@@ -147,7 +178,7 @@ src/roon_companion/
 
 ---
 
-## Development & Release Gate · 测试与发布门禁
+## Development & Release Gate
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -157,6 +188,9 @@ python -m compileall -q src tests tools
 python -m pytest -q
 ```
 
-`tools/privacy_scan.py` scans both the working tree and **every reachable Git blob and commit message**, failing closed on personal paths, private IP literals, credentials, binary media, or runtime state directories.
+`tools/privacy_scan.py` scans both the working tree and **every reachable Git blob and commit message**, failing closed on personal paths, private IP literals, credentials, audio/database artifacts, or runtime state directories (allowing only audited synthetic PNGs under `docs/screenshots/`).
 
-See [docs/provenance.md](docs/provenance.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [SECURITY.md](SECURITY.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+---
+
+> Independent community project licensed under **GPL-2.0-or-later**; not affiliated with Roon Labs.  
+> Related library curation toolkit: [xqdwww/music-library-organizer](https://github.com/xqdwww/music-library-organizer) · See [docs/provenance.md](docs/provenance.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [SECURITY.md](SECURITY.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

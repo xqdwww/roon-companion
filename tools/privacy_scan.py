@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BLOCKED_EXTENSIONS = {".db", ".sqlite", ".flac", ".mp3", ".m4a", ".dsf", ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".ncm"}
 BLOCKED_NAMES = {"roon_token.txt", "catalogue.json", "config.json", ".env"}
 BLOCKED_DIRS = {"data", "logs", "state"}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PATTERNS = {
     "home path": re.compile("/" + "Users/" + r"[A-Za-z0-9_.-]+/"),
     "mounted library": re.compile("/" + "Volumes/" + r"[A-Za-z0-9_.-]+"),
@@ -25,9 +26,30 @@ def git(*args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(ROOT), *args], stderr=subprocess.DEVNULL)
 
 
+def _is_curated_readme_screenshot(label: str, data: bytes) -> bool:
+    """Allow only audited, compact PNG screenshots directly under docs/screenshots/."""
+    rel = label[len("history:") :] if label.startswith("history:") else label
+    path = Path(rel)
+    return (
+        len(path.parts) == 3
+        and path.parts[:2] == ("docs", "screenshots")
+        and path.suffix.lower() == ".png"
+        and data.startswith(PNG_SIGNATURE)
+    )
+
+
 def inspect(label: str, data: bytes) -> list[str]:
     problems = []
-    path = Path(label)
+    rel = label[len("history:") :] if label.startswith("history:") else label
+    path = Path(rel)
+    if _is_curated_readme_screenshot(label, data):
+        if len(data) > 1_000_000:
+            problems.append(f"{label}: file exceeds 1 MiB")
+        text_view = data.decode("latin-1", "ignore")
+        for name, pattern in PATTERNS.items():
+            if pattern.search(text_view):
+                problems.append(f"{label}: {name}")
+        return problems
     if (
         path.suffix.lower() in BLOCKED_EXTENSIONS
         or path.name in BLOCKED_NAMES
