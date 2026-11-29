@@ -1087,6 +1087,16 @@ class CompanionDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    @staticmethod
+    def _safe_http_url(raw: str) -> str:
+        s = str(raw or "").strip()[:500]
+        if not s:
+            return ""
+        low = s.lower()
+        if not (low.startswith("http://") or low.startswith("https://")):
+            return ""
+        return s
+
     def add_wantlist_item(self, data: dict) -> dict | None:
         title = str(data.get("title") or data.get("album") or "").strip()[:240]
         if not title:
@@ -1094,12 +1104,12 @@ class CompanionDB:
         kind = "song" if str(data.get("kind") or "").strip().lower() == "song" else "album"
         artist = str(data.get("artist") or "").strip()[:240]
         album = str(data.get("album") or (title if kind == "album" else "")).strip()[:240]
-        cover_url = str(data.get("cover_url") or "").strip()[:500]
+        cover_url = self._safe_http_url(data.get("cover_url") or "")
         provider = str(data.get("provider") or "").strip().lower()[:40]
         external_id = str(data.get("external_id") or data.get("id") or "").strip()[:120]
         album_id = str(data.get("album_id") or (external_id if kind == "album" else "")).strip()[:120]
-        web_url = str(data.get("web_url") or "").strip()[:500]
-        album_web_url = str(data.get("album_web_url") or (web_url if kind == "album" else "")).strip()[:500]
+        web_url = self._safe_http_url(data.get("web_url") or "")
+        album_web_url = self._safe_http_url(data.get("album_web_url") or (web_url if kind == "album" else ""))
         source_note = str(data.get("source_note") or "").strip()[:240]
         key_base = norm_key(album) if (kind == "album" and norm_key(album)) else norm_key(title)
         want_key = f"{kind}|{norm_key(artist)}|{key_base}"

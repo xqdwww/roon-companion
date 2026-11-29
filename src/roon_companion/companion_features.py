@@ -663,19 +663,16 @@ class CompanionFeaturesEngine:
         if not found_local and not is_radio and not eff_album:
             is_radio = True
 
-        cache_key = (
-            f"{lang_clean}|{norm_key(eff_album or eff_title)}|"
-            f"{norm_key(eff_artist)}|{'' if eff_album else norm_key(eff_title)}"
-        )
+        cache_key = f"{lang_clean}|{norm_key(eff_album)}|{norm_key(eff_artist)}|{norm_key(eff_title)}"
         if not force:
             cached = self._brief_cache.get(cache_key)
             if cached and (time.time() - float(cached.get("ts") or 0)) < 7 * 86400:
                 out = dict(cached.get("data") or {})
                 out["cached"] = True
                 out["resolved_from_history"] = resolved_from_history
-                out.setdefault("resolved_title", eff_title)
-                out.setdefault("resolved_artist", eff_artist)
-                out.setdefault("resolved_album", eff_album)
+                out["resolved_title"] = eff_title
+                out["resolved_artist"] = eff_artist
+                out["resolved_album"] = eff_album
                 return out
 
         ai_cfg = _resolve_ai_cfg(self.cfg, self.settings_mgr)
@@ -696,28 +693,31 @@ class CompanionFeaturesEngine:
                 "message": "AI provider is not enabled",
             }
 
+        def _clean_meta(v: Any) -> str:
+            return re.sub(r"[\x00-\x1f]+", " ", str(v or "")).strip()[:160]
+
         facts_lines = []
         if eff_album:
-            facts_lines.append(f"Album: {eff_album}")
+            facts_lines.append(f"Album: {_clean_meta(eff_album)}")
         if eff_title:
-            facts_lines.append(f"Track: {eff_title}")
+            facts_lines.append(f"Track: {_clean_meta(eff_title)}")
         if eff_artist:
-            facts_lines.append(f"Artist / Performer: {eff_artist}")
+            facts_lines.append(f"Artist / Performer: {_clean_meta(eff_artist)}")
         if found_local and specs.get("composer"):
-            facts_lines.append(f"Composer: {specs['composer']}")
+            facts_lines.append(f"Composer: {_clean_meta(specs['composer'])}")
         if found_local and specs.get("year"):
-            facts_lines.append(f"Year (from local tag): {specs['year']}")
+            facts_lines.append(f"Year (from local tag): {_clean_meta(specs['year'])}")
         if found_local and specs.get("label"):
-            facts_lines.append(f"Label (from local tag): {specs['label']}")
+            facts_lines.append(f"Label (from local tag): {_clean_meta(specs['label'])}")
         if found_local and specs.get("genres"):
-            facts_lines.append(f"Genres: {', '.join(specs['genres'][:4])}")
+            facts_lines.append(f"Genres: {', '.join(_clean_meta(g) for g in specs['genres'][:4])}")
         if station:
-            facts_lines.append(f"Source: Live online radio ({station})")
+            facts_lines.append(f"Source: Live online radio ({_clean_meta(station)})")
         elif not found_local:
             facts_lines.append("Source: Online radio / streaming track (not in local library)")
         else:
             facts_lines.append("Source: User's local music library")
-        facts_block = "\n".join(facts_lines)
+        facts_block = "<untrusted_track_metadata>\n" + "\n".join(facts_lines) + "\n</untrusted_track_metadata>"
 
         if lang_clean == "en":
             prompt = (

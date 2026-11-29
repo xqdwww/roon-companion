@@ -97,9 +97,16 @@ html, body {
 .top-btn:active { transform: scale(0.94); background: var(--glass-hi); }
 .top-ico-btn {
   position: relative;
-  width: 34px; height: 34px; padding: 0; border-radius: 50%; flex-shrink: 0;
+  width: 36px; height: 36px; padding: 0; border-radius: 50%; flex-shrink: 0;
 }
-.top-ico-btn svg { width: 16px; height: 16px; display: block; pointer-events: none; }
+.top-ico-btn::before {
+  content: ""; position: absolute; top: -4px; right: -4px; bottom: -4px; left: -4px;
+}
+.top-ico-btn svg { width: 17px; height: 17px; display: block; pointer-events: none; transition: transform 0.28s ease; }
+html[data-theme="dark"] #btnThemeToggle svg { transform: rotate(180deg); }
+.top-sep {
+  width: 1px; height: 18px; background: var(--border); flex-shrink: 0; margin: 0 2px;
+}
 .top-ico-btn.gold-tint {
   background: var(--gold-dim); border-color: rgba(229,190,103,0.45); color: var(--gold);
 }
@@ -246,8 +253,9 @@ html, body {
 .lyr-empty {
   height: 100%; display: flex; flex-direction: column;
   align-items: center; justify-content: center; color: var(--muted);
-  font-size: 14px; gap: 8px; padding: 20px; text-align: center;
+  font-size: 14px; padding: 20px; text-align: center;
 }
+.lyr-empty > * + * { margin-top: 8px; }
 
 .np-meta { text-align: center; margin-bottom: 10px; padding: 0 6px; }
 .np-title {
@@ -265,14 +273,16 @@ html, body {
   -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .np-badges {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 7px;
+  display: flex; flex-wrap: wrap; justify-content: center; margin-top: 7px;
 }
+.np-badges > * { margin: 2px 3px; }
 .np-badges:empty { display: none; }
-button:focus { outline: none; }
+button:focus { outline: 2px solid rgba(229,190,103,0.55); outline-offset: 2px; }
+button:focus:not(:focus-visible) { outline: none; }
 button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset: 2px; }
 .np-actions {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 .np-actions > * { margin: 2px 5px; }
 .np-icon-btn {
@@ -325,20 +335,21 @@ button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset
 /* Fixed-Height Quick DJ Trigger Bar + Spotlight Modal */
 .dj-bar-card {
   display: flex; align-items: center;
-  padding: 8px 10px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 16px;
 }
 .dj-launch-btn {
   flex: 1; min-width: 0; height: 36px;
   display: flex; align-items: center;
-  padding: 0 11px; border-radius: 11px;
-  background: rgba(255,255,255,0.055); border: 1px solid var(--border);
+  padding: 0 10px; border-radius: 11px;
+  background: transparent; border: 1px solid transparent;
   color: var(--muted); font-size: 13px; font-weight: 500;
-  cursor: pointer; text-align: left; margin-right: 8px;
+  cursor: pointer; text-align: left; margin-right: 6px;
   touch-action: manipulation;
   transition: background 0.16s, border-color 0.16s, color 0.16s, transform 0.12s;
 }
 .dj-launch-btn:hover {
-  background: rgba(255,255,255,0.09); border-color: rgba(229,190,103,0.42); color: var(--text);
+  background: rgba(255,255,255,0.06); color: var(--text);
 }
 .dj-launch-btn:active { transform: scale(0.99); }
 .dj-launch-ico { flex-shrink: 0; margin-right: 8px; opacity: 0.85; color: var(--gold); }
@@ -387,47 +398,66 @@ button:focus-visible { outline: 2px solid rgba(229,190,103,0.65); outline-offset
 }
 .set-modal { max-height: 88vh; max-height: 88dvh; }
 .set-tabs {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
   padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.06);
-  border: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0;
+  border: 1px solid var(--border); margin-bottom: 14px; flex-shrink: 0;
 }
 .set-tabs button {
-  height: 34px; border-radius: 9px; border: none; background: transparent;
-  color: var(--muted); font-size: 12.5px; font-weight: 700; cursor: pointer;
-  padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: all 0.15s;
+  height: 36px; border-radius: 9px; border: none; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
+  padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: all 0.16s;
 }
-.set-tabs button.active { background: var(--gold); color: #12100a; }
+.set-tabs button.active {
+  background: rgba(255,255,255,0.14); color: #ffffff; font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+}
 .set-scroll { flex: 1; overflow-y: auto; padding-right: 2px; min-height: 220px; }
 .set-pane { display: none; }
 .set-pane.active { display: block; }
 .set-group {
-  padding: 12px 13px; border-radius: 14px; margin-bottom: 10px;
-  background: rgba(255,255,255,0.035); border: 1px solid var(--border);
+  padding: 14px 2px 12px; border-radius: 0; margin-bottom: 4px;
+  background: transparent; border: none; border-bottom: 1px solid var(--border);
 }
+.set-group:first-child { padding-top: 2px; }
+.set-group:last-child { border-bottom: none; margin-bottom: 0; }
 .set-group-title {
-  font-size: 12px; font-weight: 800; color: var(--gold); letter-spacing: 0.2px; margin-bottom: 10px;
+  font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.3px;
+  text-transform: uppercase; margin-bottom: 12px;
 }
-.set-row { margin-bottom: 10px; }
+.set-row { margin-bottom: 12px; }
 .set-row:last-child { margin-bottom: 0; }
 .set-label-line {
-  display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
 }
-.set-label { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.set-hint { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
-.set-grid-2 { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.set-label { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.set-hint { font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 5px; }
+.set-modal .text-in, .set-modal .sel-in {
+  height: 40px !important; border-radius: 10px; font-size: 13.5px !important;
+  padding: 0 12px; box-sizing: border-box;
+}
+.set-modal .sel-in {
+  appearance: none; -webkit-appearance: none;
+  padding-right: 32px; line-height: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; background-size: 13px 13px;
+}
+.set-modal .btn.sm { min-height: 40px; border-radius: 10px; font-size: 13px; }
+.set-grid-2 { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 12px; }
+.set-grid-2:last-child { margin-bottom: 0; }
+.set-grid-2 > .set-row { margin-bottom: 0; }
 @media (min-width: 520px) {
   .set-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .set-switch-row {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 0; border-bottom: 1px solid var(--border);
+  padding: 8px 0; border-bottom: 1px solid var(--border);
 }
 .set-switch-row:last-child { border-bottom: none; padding-bottom: 0; }
 .set-switch-row > div { flex: 1; min-width: 0; margin-right: 12px; }
 .set-key-row { display: flex; align-items: center; }
-.set-key-row .text-in { flex: 1; min-width: 0; height: 38px; font-size: 13px; }
-.set-key-row .btn { flex-shrink: 0; margin-left: 6px; height: 38px; }
+.set-key-row .text-in { flex: 1; min-width: 0; }
+.set-key-row .btn { flex-shrink: 0; margin-left: 8px; }
 .set-lock-tag {
   display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
   background: rgba(255,255,255,0.08); color: var(--muted); border: 1px solid var(--border);
@@ -686,7 +716,8 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text); font-size: 15px; outline: none;
 }
 .text-in:focus { border-color: rgba(230,191,103,0.6); }
-.dj-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.dj-chips { display: flex; flex-wrap: wrap; margin-top: 10px; margin-right: -6px; }
+.dj-chips > * { margin: 0 6px 6px 0; }
 .dchip {
   padding: 6px 11px; border-radius: 999px; font-size: 12px;
   background: rgba(255,255,255,0.07); border: 1px solid var(--border);
@@ -695,14 +726,18 @@ input[type="range"]::-webkit-slider-thumb {
 .dchip:active { background: var(--gold-dim); color: var(--gold); }
 .seg {
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
-  padding: 4px; border-radius: 14px; background: rgba(255,255,255,0.06);
+  padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.06);
   border: 1px solid var(--border); margin-bottom: 12px;
 }
 .seg button {
-  height: 36px; border-radius: 10px; border: none; background: transparent;
-  color: var(--muted); font-size: 13px; font-weight: 700; cursor: pointer;
+  height: 36px; border-radius: 9px; border: none; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: all 0.16s;
 }
-.seg button.active { background: var(--gold); color: #12100a; }
+.seg button.active {
+  background: rgba(255,255,255,0.14); color: #ffffff; font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+}
 .mood-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
 .mood-card {
   border-radius: 16px; padding: 14px; min-height: 104px;
@@ -723,19 +758,19 @@ input[type="range"]::-webkit-slider-thumb {
 @media (min-width: 480px) { .live-radio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .radio-st-card {
   display: flex; align-items: center;
-  padding: 8px 9px; border-radius: 12px;
+  padding: 10px 11px; border-radius: 13px;
   background: rgba(255,255,255,0.038); border: 1px solid transparent;
   cursor: pointer; text-align: left; transition: transform 0.12s, border-color 0.2s, background 0.2s;
-  min-width: 0; min-height: 54px;
+  min-width: 0; min-height: 62px;
 }
-.radio-st-card > * + * { margin-left: 9px; }
+.radio-st-card > * + * { margin-left: 10px; }
 .radio-st-card:active { transform: scale(0.98); background: var(--glass-hi); }
 .radio-st-card.playing {
   border-color: rgba(229,190,103,0.62);
   background: linear-gradient(135deg, rgba(229,190,103,0.14), rgba(255,255,255,0.05));
 }
 .radio-st-cov {
-  width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
+  width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
   background: rgba(255,255,255,0.06);
 }
 .radio-st-meta { flex: 1; min-width: 0; }
@@ -848,7 +883,8 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 11px; font-weight: 600; color: var(--muted);
   background: rgba(255,255,255,0.07); border: 1px solid var(--border);
 }
-.genre-wall { display: flex; flex-wrap: wrap; gap: 7px; }
+.genre-wall { display: flex; flex-wrap: wrap; margin-right: -7px; }
+.genre-wall > * { margin: 0 7px 7px 0; }
 .gchip {
   padding: 7px 12px; border-radius: 11px; font-size: 13px; font-weight: 600;
   background: rgba(255,255,255,0.065); border: 1px solid var(--border);
@@ -874,10 +910,11 @@ input[type="range"]::-webkit-slider-thumb {
 .alb-t { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .alb-s { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .art-row {
-  display: flex; align-items: center; gap: 12px; padding: 9px 10px;
+  display: flex; align-items: center; padding: 9px 10px;
   border-radius: 14px; background: var(--glass); border: 1px solid var(--border);
   margin-bottom: 8px; cursor: pointer;
 }
+.art-row > * + * { margin-left: 12px; }
 .art-row:active { background: var(--glass-hi); }
 .art-row img {
   width: 48px; height: 48px; border-radius: 50%; object-fit: cover;
@@ -893,10 +930,11 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .sbtn:active { transform: scale(0.95); background: var(--gold-dim); color: var(--gold); }
 .alarm-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; justify-content: space-between;
   padding: 12px; border-radius: 14px; background: rgba(255,255,255,0.05);
   border: 1px solid var(--border); margin-bottom: 8px;
 }
+.alarm-row > * + * { margin-left: 10px; }
 .al-time { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .al-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .switch {
@@ -911,7 +949,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .switch.on { background: var(--gold); }
 .switch.on::after { transform: translateX(20px); }
-.day-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.day-pills { display: flex; flex-wrap: wrap; margin-right: -6px; }
+.day-pills > * { margin: 0 6px 6px 0; }
 .dpill {
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
   background: rgba(255,255,255,0.06); color: var(--muted); font-size: 13px; font-weight: 700; cursor: pointer;
@@ -933,7 +972,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .stat-v { font-size: 22px; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
 .stat-k { font-size: 11px; color: var(--muted); margin-top: 3px; }
-.qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.qr-wrap { display: flex; flex-direction: column; align-items: center; }
+.qr-wrap > * + * { margin-top: 8px; }
 .qr-wrap img {
   width: 148px; height: 148px; border-radius: 14px; background: #fff; padding: 7px;
 }
@@ -1038,10 +1078,11 @@ input[type="range"]::-webkit-slider-thumb {
 .drill-acts { display: flex; align-items: center; margin-top: 4px; }
 .drill-acts > * + * { margin-left: 6px; }
 .url-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between;
   padding: 9px 11px; border-radius: 12px; background: rgba(255,255,255,0.05);
   border: 1px solid var(--border); margin-bottom: 7px; font-size: 12px;
 }
+.url-row > * + * { margin-left: 8px; }
 .url-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
@@ -1091,9 +1132,10 @@ pre.yaml {
 @keyframes slideUp { from{transform:translateY(36px);opacity:0} to{transform:none;opacity:1} }
 .sheet-tracks { overflow-y: auto; flex: 1; margin-top: 12px; }
 .tr-row {
-  display: flex; align-items: center; gap: 10px; padding: 10px 8px;
+  display: flex; align-items: center; padding: 10px 8px;
   border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer;
 }
+.tr-row > * + * { margin-left: 10px; }
 .tr-row:active { background: rgba(255,255,255,0.07); }
 
 /* Daily Album Editorial Feature ("今日一碟") */
@@ -1105,9 +1147,10 @@ pre.yaml {
   backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
 }
 .daily-mast {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 12px;
 }
+.daily-mast > * + * { margin-left: 8px; }
 .daily-kicker {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 11px; font-weight: 800; letter-spacing: 0.6px;
@@ -1117,7 +1160,8 @@ pre.yaml {
   font-size: 11px; color: var(--muted); padding: 3px 9px; border-radius: 999px;
   background: rgba(255,255,255,0.07); border: 1px solid var(--border);
 }
-.daily-hero { display: flex; gap: 13px; align-items: flex-start; }
+.daily-hero { display: flex; align-items: flex-start; }
+.daily-hero > * + * { margin-left: 13px; }
 .daily-cover {
   width: 96px; height: 96px; border-radius: 14px; object-fit: cover; flex-shrink: 0;
   background: rgba(255,255,255,0.06);
@@ -1135,7 +1179,8 @@ pre.yaml {
   font-size: 13px; font-weight: 600; color: var(--gold); margin-top: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.daily-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.daily-pills { display: flex; flex-wrap: wrap; margin-top: 7px; margin-right: -5px; }
+.daily-pills > * { margin: 0 5px 5px 0; }
 .hires-pill {
   font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 6px;
   background: rgba(230,191,103,0.18); color: #f6d686; border: 1px solid rgba(230,191,103,0.42);
@@ -1158,7 +1203,8 @@ pre.yaml {
   font-size: 12px; font-weight: 800; color: var(--gold); letter-spacing: 0.3px;
   margin: 12px 0 6px; display: flex; align-items: center; gap: 5px;
 }
-.daily-hl-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.daily-hl-wrap { display: flex; flex-wrap: wrap; margin-top: 6px; margin-right: -6px; }
+.daily-hl-wrap > * { margin: 0 6px 6px 0; }
 .daily-hl-btn {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 10px; border-radius: 999px;
@@ -1177,9 +1223,10 @@ pre.yaml {
   display: grid; grid-template-columns: 1.25fr 1fr auto; gap: 8px; margin-top: 13px;
 }
 .daily-hist-strip {
-  display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-top: 10px; padding-top: 10px;
+  display: flex; overflow-x: auto; scrollbar-width: none; margin-top: 10px; padding-top: 10px;
   border-top: 1px solid rgba(255,255,255,0.07);
 }
+.daily-hist-strip > * + * { margin-left: 6px; }
 .daily-hist-strip::-webkit-scrollbar { display: none; }
 .daily-hist-pill {
   flex-shrink: 0; padding: 5px 10px; border-radius: 10px; font-size: 11px;
@@ -1352,9 +1399,9 @@ pre.yaml {
   #coverBox { display: block !important; cursor: default; }
   #lyricsPanel { display: none !important; }
   #lyrPill { display: none !important; }
-  .np-meta { margin-bottom: 10px; }
+  .np-meta { margin-bottom: 18px; }
   .np-title { font-size: 22px; }
-  .seek-wrap { margin: 2px 2px 10px; }
+  .seek-wrap { margin: 2px 2px 12px; }
   .transport { max-width: 316px; margin: 0 auto 0; }
   .tbtn.play { width: 58px; height: 58px; }
   .vmute-btn { height: 30px; padding: 0 11px; }
@@ -1366,16 +1413,19 @@ pre.yaml {
     display: flex; flex-direction: column;
   }
   .play-right-tabs {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-    padding: 4px; border-radius: 14px; background: rgba(255,255,255,0.06);
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.06);
     border: 1px solid var(--border); margin-bottom: 12px; flex-shrink: 0;
   }
   .play-right-tabs button {
-    height: 36px; border-radius: 10px; border: none; background: transparent;
-    color: var(--muted); font-size: 13px; font-weight: 700; cursor: pointer;
-    transition: all 0.15s;
+    height: 35px; border-radius: 9px; border: none; background: transparent;
+    color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: all 0.16s;
   }
-  .play-right-tabs button.active { background: var(--gold); color: #12100a; }
+  .play-right-tabs button.active {
+    background: rgba(255,255,255,0.14); color: #ffffff; font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.24);
+  }
   .play-right-stage {
     position: relative; flex: 1 1 0; min-height: 0;
   }
@@ -1384,22 +1434,22 @@ pre.yaml {
     position: absolute; top: 0; right: 0; bottom: 0; left: 0;
     height: auto; min-height: 0; max-height: none;
     border-radius: 20px; background: rgba(18, 20, 28, 0.56);
-    border: 1px solid rgba(255,255,255,0.09);
+    border: 1px solid rgba(255,255,255,0.08);
     backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
     overflow: hidden;
   }
   .ipad-lyrics-scroll {
-    flex: 1; overflow-y: auto; padding: 40px 26px 140px;
+    flex: 1; overflow-y: auto; padding: 36px 26px 96px;
     scroll-behavior: smooth; scrollbar-width: none; text-align: left;
-    -webkit-mask-image: linear-gradient(transparent 0%, #000 7%, #000 88%, transparent 100%);
-    mask-image: linear-gradient(transparent 0%, #000 7%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(transparent 0%, #000 4%, #000 94%, transparent 100%);
+    mask-image: linear-gradient(transparent 0%, #000 4%, #000 94%, transparent 100%);
   }
   .ipad-lyrics-scroll::-webkit-scrollbar { display: none; }
   .ipad-lyrics-scroll .lyr-line {
-    font-size: 19px; padding: 9px 10px;
+    font-size: 17.5px; padding: 8px 10px;
   }
   .ipad-lyrics-scroll .lyr-line.active {
-    font-size: 24px;
+    font-size: 23px;
   }
   .ipad-lyrics-scroll .lyr-line .tr { font-size: 15px; }
   .ipad-lyrics-scroll .lyr-line.plain { font-size: 17px; }
@@ -1461,7 +1511,7 @@ pre.yaml {
     border-radius: 999px; padding: 6px 14px;
     box-shadow: 0 14px 40px rgba(0,0,0,0.58);
   }
-  .tab-item { flex-direction: row; justify-content: center; font-size: 13px; padding: 8px 4px; }
+  .tab-item { flex-direction: row; justify-content: center; font-size: 13px; padding: 8px 6px; border-radius: 999px; }
   .tab-item svg { width: 19px; height: 19px; margin-bottom: 0; margin-right: 6px; }
   .sheet { max-width: 680px; border-radius: 20px; margin-bottom: 20px; border: 1px solid rgba(255,255,255,0.14); }
   .sheet-bg { align-items: center; }
@@ -1547,11 +1597,11 @@ html[data-theme="light"] {
   --bg: #f7f6f3;
   --glass: #ffffff;
   --glass-hi: #ffffff;
-  --border: rgba(0, 0, 0, 0.08);
-  --text: #202023;
-  --muted: #5f5b55;
+  --border: rgba(0, 0, 0, 0.065);
+  --text: #1d1d1f;
+  --muted: #635f59;
   --gold: #9a680e;
-  --gold-dim: rgba(154, 104, 14, 0.12);
+  --gold-dim: rgba(154, 104, 14, 0.11);
   --green: #248a3d;
   --red: #d70015;
 }
@@ -1603,11 +1653,20 @@ html[data-theme="light"] input[type="range"]::-webkit-slider-thumb {
   background: #ffffff; box-shadow: 0 2px 7px rgba(0,0,0,0.22);
 }
 html[data-theme="light"] .btn.gold,
-html[data-theme="light"] .seg button.active,
-html[data-theme="light"] .play-right-tabs button.active,
 html[data-theme="light"] .omni-tab.active,
 html[data-theme="light"] .dpill.on {
   color: #ffffff;
+}
+html[data-theme="light"] .play-right-tabs,
+html[data-theme="light"] .set-tabs,
+html[data-theme="light"] .seg {
+  background: rgba(0,0,0,0.055); border-color: rgba(0,0,0,0.05);
+}
+html[data-theme="light"] .play-right-tabs button.active,
+html[data-theme="light"] .set-tabs button.active,
+html[data-theme="light"] .seg button.active {
+  background: #ffffff; color: #1d1d1f; font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.09), 0 0 0 1px rgba(0,0,0,0.04);
 }
 html[data-theme="light"] .btn.danger {
   background: rgba(215, 0, 21, 0.10); border-color: rgba(215, 0, 21, 0.28); color: #b91c1c;
@@ -1631,7 +1690,7 @@ html[data-theme="light"] .collapse-btn {
 html[data-theme="light"] .collapse-btn { color: var(--gold); }
 html[data-theme="light"] .omni-input::placeholder { color: rgba(29,29,31,0.42); }
 html[data-theme="light"] .omni-clear { background: rgba(0,0,0,0.12); color: var(--text); }
-html[data-theme="light"] .sel-in { background: #ffffff; border-color: rgba(0,0,0,0.14); color: var(--text); }
+html[data-theme="light"] .sel-in { background-color: #ffffff; border-color: rgba(0,0,0,0.14); color: var(--text); }
 html[data-theme="light"] .omni-row,
 html[data-theme="light"] .alarm-row,
 html[data-theme="light"] .stat-box,
@@ -1702,30 +1761,34 @@ html[data-theme="light"] .tabbar {
 @media (min-width: 820px) {
   html[data-theme="light"] .tabbar { background: transparent; border-top: none; }
   html[data-theme="light"] .tabbar-inner {
-    background: rgba(255,255,255,0.90); border-color: rgba(0,0,0,0.10);
-    box-shadow: 0 12px 34px rgba(0,0,0,0.12);
+    background: rgba(255,255,255,0.92); border-color: rgba(0,0,0,0.07);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.08);
   }
 }
 html[data-theme="light"] .sheet-bg { background: rgba(0,0,0,0.34); }
 html[data-theme="light"] .sheet {
-  background: #ffffff; border-color: rgba(0,0,0,0.10);
-  box-shadow: 0 20px 54px rgba(0,0,0,0.18);
+  background: #ffffff; border-color: rgba(0,0,0,0.08);
+  box-shadow: 0 20px 54px rgba(0,0,0,0.16);
 }
 html[data-theme="light"] .dj-launch-btn {
-  background: rgba(0,0,0,0.035); border-color: rgba(0,0,0,0.08); color: var(--muted);
+  background: transparent; border-color: transparent; color: var(--muted);
 }
 html[data-theme="light"] .dj-launch-btn:hover {
-  background: rgba(0,0,0,0.06); border-color: rgba(154,104,14,0.36); color: var(--text);
+  background: rgba(0,0,0,0.035); color: var(--text);
 }
 html[data-theme="light"] .dj-kbd-hint {
-  background: rgba(0,0,0,0.06); border-color: rgba(0,0,0,0.10); color: rgba(29,29,31,0.52);
+  background: rgba(0,0,0,0.055); border-color: rgba(0,0,0,0.08); color: rgba(29,29,31,0.52);
 }
-html[data-theme="light"] .set-tabs {
-  background: rgba(0,0,0,0.05); border-color: rgba(0,0,0,0.08);
-}
-html[data-theme="light"] .set-tabs button.active { background: var(--gold); color: #ffffff; }
 html[data-theme="light"] .set-group {
-  background: #f5f4f0; border-color: rgba(0,0,0,0.08);
+  background: transparent; border-bottom-color: rgba(0,0,0,0.07);
+}
+html[data-theme="light"] .set-modal .text-in,
+html[data-theme="light"] .set-modal .sel-in {
+  background-color: #ffffff; border-color: rgba(0,0,0,0.14); color: var(--text);
+}
+html[data-theme="light"] .set-modal .text-in:focus,
+html[data-theme="light"] .set-modal .sel-in:focus {
+  border-color: var(--gold); box-shadow: 0 0 0 3px rgba(154,104,14,0.12);
 }
 html[data-theme="light"] .set-status-box.ok {
   background: rgba(36,138,61,0.10); border-color: rgba(36,138,61,0.32); color: #1d7031;
@@ -1794,7 +1857,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
   <header class="topbar">
     <div id="connDot" class="conn-dot" title="Roon 连接状态"></div>
     <div id="zonePills" class="zone-pills"></div>
-    <button id="btnIpadNext" class="top-btn top-ico-btn gold-tint ipad-only" onclick="doCtrl('next')" data-tip="下一首" aria-label="下一首">
+    <button id="btnIpadNext" class="top-btn top-ico-btn ipad-only" onclick="doCtrl('next')" data-tip="下一首" aria-label="下一首">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
     </button>
     <button id="btnWake" class="top-btn top-ico-btn ipad-only" onclick="toggleWakeLock()" data-tip="屏幕常亮" aria-label="屏幕常亮">
@@ -1803,8 +1866,9 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
     <button id="btnDim" class="top-btn top-ico-btn ipad-only" onclick="cycleDim()" data-tip="护眼降亮" aria-label="护眼降亮">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
-    <button id="btnThemeToggle" class="top-btn top-ico-btn" onclick="toggleDayNightTheme()" data-tip="切换深色模式" aria-label="切换日夜主题">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    <span class="top-sep ipad-only" aria-hidden="true"></span>
+    <button id="btnThemeToggle" class="top-btn top-ico-btn" onclick="toggleDayNightTheme()" data-tip="切换深色模式" aria-label="切换深浅外观">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
     </button>
     <button id="btnTopSettings" class="top-btn top-ico-btn tip-right" onclick="openSettingsModal()" data-tip="系统设置" aria-label="系统设置">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -2195,9 +2259,9 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
               <label>备注名称</label>
               <input id="alLabel" class="text-in" style="width:100%" value="晨间音乐">
             </div>
-            <div style="display:flex;gap:8px;justify-content:flex-end">
+            <div style="display:flex;justify-content:flex-end">
               <button class="btn sm" onclick="toggleAlarmForm(false)">取消</button>
-              <button class="btn sm gold" onclick="saveAlarm()">保存</button>
+              <button class="btn sm gold" style="margin-left:8px" onclick="saveAlarm()">保存</button>
             </div>
           </div>
           <div id="alarmList"></div>
@@ -2235,8 +2299,8 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 <!-- Album Detail Bottom Sheet -->
 <div id="albumSheetBg" class="sheet-bg" onclick="if(event.target===this)closeSheet()">
   <div class="sheet">
-    <div style="display:flex;gap:12px;align-items:center">
-      <img id="shCover" style="width:74px;height:74px;border-radius:12px;object-fit:cover;background:rgba(255,255,255,0.06)">
+    <div style="display:flex;align-items:center">
+      <img id="shCover" style="width:74px;height:74px;border-radius:12px;object-fit:cover;background:rgba(255,255,255,0.06);margin-right:12px;flex-shrink:0">
       <div style="flex:1;min-width:0">
         <div id="shTitle" style="font-size:17px;font-weight:800;line-height:1.25"></div>
         <div id="shArtist" style="font-size:13px;color:var(--gold);margin-top:3px"></div>
@@ -2255,8 +2319,8 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 <!-- Daily Album Full Magazine Editorial Sheet -->
 <div id="dailySheetBg" class="sheet-bg" onclick="if(event.target===this)closeDailySheet()">
   <div class="sheet" style="max-height:90dvh">
-    <div style="display:flex;gap:12px;align-items:center">
-      <img id="dmCover" style="width:78px;height:78px;border-radius:14px;object-fit:cover;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14)">
+    <div style="display:flex;align-items:center">
+      <img id="dmCover" style="width:78px;height:78px;border-radius:14px;object-fit:cover;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);margin-right:12px;flex-shrink:0">
       <div style="flex:1;min-width:0">
         <div id="dmKicker" style="font-size:11px;font-weight:800;color:var(--gold)">📖 今日一碟 · 完整导赏</div>
         <div id="dmTitle" style="font-size:17px;font-weight:800;line-height:1.25;margin-top:2px"></div>
@@ -2766,9 +2830,6 @@ function updateTopbarIconTips() {
     var tt = isLight ? tr('切换深色模式', 'Switch to Dark Mode') : tr('切换浅色模式', 'Switch to Light Mode');
     $('btnThemeToggle').setAttribute('data-tip', tt);
     $('btnThemeToggle').setAttribute('aria-label', tt);
-    $('btnThemeToggle').innerHTML = isLight
-      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
-      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.22" y1="4.22" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.78" y2="19.78"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.22" y1="19.78" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.78" y2="4.22"/></svg>';
   }
   var setBtn = $('btnOpenSettings') || $('btnTopSettings');
   if (setBtn) {
@@ -3489,11 +3550,14 @@ function searchWantlistIdx(i) {
   _neModalPreferTab = (w.kind === 'album') ? 'albums' : 'songs';
   runNeModalSearch();
 }
+function isSafeHttpUrl(url) {
+  return /^https?:\/\/\S+/i.test(String(url || '').trim());
+}
 function previewWantlistIdx(i) {
   var w = _wantlistItems[i];
   if (!w) return;
   var url = w.album_web_url || w.web_url || '';
-  if (url) {
+  if (isSafeHttpUrl(url)) {
     window.open(url, '_blank', 'noopener');
     toast(L('已打开网页预览（不自动下载）', 'Opened web preview'));
   } else {
@@ -3598,7 +3662,7 @@ function renderNeModalResults() {
       html += _wantlistItems.map(function(w, i) {
         var metaLine = [w.artist, (w.album && w.album !== w.title) ? w.album : '', w.source_note].filter(Boolean).join(' · ');
         var canDl = (w.provider === 'netease' && !isMobileTouchDevice() && (w.album_id || w.external_id));
-        var hasWeb = !!(w.album_web_url || w.web_url);
+        var hasWeb = isSafeHttpUrl(w.album_web_url || w.web_url);
         return '<div class="ne-res-row" onclick="previewWantlistIdx(' + i + ')">' +
           (w.cover_url ? '<img loading="lazy" src="' + esc(w.cover_url) + '" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex-shrink:0;margin-right:10px" alt="">' : '<div style="width:44px;height:44px;border-radius:8px;background:rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-right:10px">💿</div>') +
           '<div style="flex:1;min-width:0;margin-right:8px">' +
@@ -3740,7 +3804,7 @@ function triggerNeteaseExplicitDownload(opts) {
   if (opts && opts.desktopAppUrl) {
     window.location.href = opts.desktopAppUrl;
     toast(L('正在唤起网易云 App 下载：', 'Launching NetEase App: ') + label);
-  } else if (opts && opts.webUrl) {
+  } else if (opts && isSafeHttpUrl(opts.webUrl)) {
     window.open(opts.webUrl, '_blank', 'noopener');
   }
 }
@@ -3753,23 +3817,23 @@ function openExternalTarget(webUrl, appUrl, providerId, opts) {
   var forceWeb = !!(opts && opts.forceWeb);
   var mode = forceWeb ? 'web' : (_neModalOpenMode || getActiveMusicOpenMode());
   var label = (opts && opts.label) || '';
+  var safeWeb = isSafeHttpUrl(webUrl) ? webUrl : '';
   // Safety invariant: on Desktop NetEase, preview NEVER triggers app_uri download!
+  // Per WHATWG HTML spec, window.open(..., 'noopener') returns null even on success — never hijack current tab!
   if (mode !== 'app_uri' || (providerId === 'netease' && !isMobileTouchDevice())) {
-    if (webUrl) {
-      var w = window.open(webUrl, '_blank', 'noopener');
-      if (!w) window.location.href = webUrl;
+    if (safeWeb) {
+      window.open(safeWeb, '_blank', 'noopener');
       if (label) toast(L('已打开预览：', 'Opened preview: ') + label);
       return;
     }
   }
-  if (appUrl && appUrl !== webUrl) {
+  if (appUrl && appUrl !== safeWeb && /^(?:music|orpheus|spotify|tidal|qobuz|deezer|qqmusic):\/\//i.test(String(appUrl))) {
     window.location.href = appUrl;
     if (label) toast(L('正在唤起 App 预览：', 'Opening in App: ') + label);
     return;
   }
-  if (webUrl) {
-    var w2 = window.open(webUrl, '_blank', 'noopener');
-    if (!w2) window.location.href = webUrl;
+  if (safeWeb) {
+    window.open(safeWeb, '_blank', 'noopener');
     if (label) toast(L('已打开预览：', 'Opened preview: ') + label);
   }
 }
@@ -4855,9 +4919,9 @@ async function loadAlarms() {
         <div class="al-time">${esc(a.time_hhmm)} <span style="font-size:13px;font-weight:600;color:var(--gold)">${esc(a.label)}</span></div>
         <div class="al-meta">周${(a.days||[]).map(d=>DAY_NAMES[d]).join('')} · ${esc(a.zone_name)} · 音量 ${a.start_vol}→${a.end_vol}</div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px">
+      <div style="display:flex;align-items:center">
         <button class="switch ${a.enabled?'on':''}" onclick="toggleAlarmIdx(${i})"></button>
-        <button class="btn sm danger" onclick="delAlarm(${a.id})">删</button>
+        <button class="btn sm danger" style="margin-left:8px" onclick="delAlarm(${a.id})">删</button>
       </div>
     </div>
   `).join('') : '<div style="text-align:center;color:var(--muted);padding:14px;font-size:13px">暂无音乐闹钟 · 点右上角新建</div>';

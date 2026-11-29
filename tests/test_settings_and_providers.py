@@ -552,6 +552,26 @@ def test_wantlist_crud_dedup_in_library_and_auth(tmp_path: Path) -> None:
         assert by_title["Kind of Blue"]["in_library"] is True
         assert by_title["A Love Supreme"]["in_library"] is False
 
+        # Non-http(s) URLs (javascript:, orpheus://) must be stripped on write
+        r_bad_url = client.post(
+            "/api/wantlist",
+            headers=headers,
+            json={
+                "kind": "song",
+                "title": "Blue in Green",
+                "artist": "Miles Davis",
+                "album": "Kind of Blue",
+                "provider": "netease",
+                "web_url": "javascript:alert(1)",
+                "album_web_url": "orpheus://album/12345",
+            },
+        )
+        assert r_bad_url.status_code == 200
+        bad_item = next(it for it in r_bad_url.json()["items"] if it["title"] == "Blue in Green")
+        assert bad_item["web_url"] == ""
+        assert bad_item["album_web_url"] == ""
+        assert client.delete(f"/api/wantlist/{bad_item['id']}", headers=headers).status_code == 200
+
         # Delete item
         wid = by_title["A Love Supreme"]["id"]
         r_del = client.delete(f"/api/wantlist/{wid}", headers=headers)
@@ -658,3 +678,33 @@ def test_track_ai_brief_radio_parsing_and_caching(tmp_path: Path, monkeypatch: p
         assert r_st.json()["ok"] is False
         assert r_st.json()["reason"] == "station_no_track"
         assert calls["n"] == 1
+
+        # Distinct tracks on the SAME album must NOT share a single cache entry
+        r_t1 = client.get(
+            "/api/track/ai_brief",
+            params={"title": "So What", "artist": "Miles Davis", "album": "Kind of Blue"},
+            headers=headers,
+        )
+        assert r_t1.status_code == 200 and r_t1.json()["ok"] is True
+        assert r_t1.json()["resolved_title"] == "So What"
+        assert calls["n"] == 2
+
+        r_t2 = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Blue in Green", "artist": "Miles Davis", "album": "Kind of Blue"},
+            headers=headers,
+        )
+        assert r_t2.status_code == 200 and r_t2.json()["ok"] is True
+        assert r_t2.json()["cached"] is False
+        assert r_t2.json()["resolved_title"] == "Blue in Green"
+        assert calls["n"] == 3
+
+        # Re-querying Track 2 hits cache and preserves Track 2's resolved_title
+        r_t2_hit = client.get(
+            "/api/track/ai_brief",
+            params={"title": "Blue in Green", "artist": "Miles Davis", "album": "Kind of Blue"},
+            headers=headers,
+        )
+        assert r_t2_hit.status_code == 200 and r_t2_hit.json()["cached"] is True
+        assert r_t2_hit.json()["resolved_title"] == "Blue in Green"
+        assert calls["n"] == 3
