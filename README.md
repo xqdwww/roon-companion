@@ -2,12 +2,12 @@
 
 # Roon Companion
 
-**A self-hosted web remote for Roon Core — with synced bilingual lyrics, an OLED vinyl second screen, and an offline-first music library companion.**
+**Choose a room and an album from your phone. Follow the record and its synced lyrics on a second screen.**
 
 [![CI](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Legacy iPad Ready](https://img.shields.io/badge/Frontend-ES2018%20%2F%20iOS%2012.5%2B-c69c3a.svg)](#highlights)
+[![Legacy iPad target](https://img.shields.io/badge/Frontend-ES2018%20%2F%20iOS%2012.5%2B-c69c3a.svg)](#highlights)
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -15,7 +15,7 @@
 
 ---
 
-Control multi-zone playback from any browser, turn an old tablet (even an **iPad Mini 2 on iOS 12.5.8**) into a dedicated now-playing vinyl & lyrics display, and explore your local music collection with smart album radio and bilingual classical search. **Core playback and local library tools run 100% locally** — online radio, lyrics fallback, streaming catalog search, and AI guides are completely optional and configurable in the Web UI.
+Roon Companion runs on your computer and connects to your Roon Server. Use the ↑↓ button to choose a room, then search your library. When an album has several editions, choose one to see its tracks, total duration and favorites. Playback and local library browsing work offline.
 
 | Main Web Remote (`/`) · Deep Slate Dark | OLED Vinyl Second Screen (`/display`) |
 | :---: | :---: |
@@ -29,13 +29,9 @@ Control multi-zone playback from any browser, turn an old tablet (even an **iPad
 </p>
 </details>
 
-> [!NOTE]
-> **Looking for early testers!** If you run Roon on a different Core setup (ROCK, macOS, Linux, NAS, Docker), tablet, or browser, your real-world feedback is hugely appreciated — especially on three things:
-> 1. **Setup & pairing** — did installation and Roon Extension authorization go smoothly on your Core?
-> 2. **Lyrics sync** — do embedded tags, `.lrc` sidecars, and bilingual lines track timing accurately on your files?
-> 3. **Legacy tablets & browsers** — how do the layout, dark/light themes, and WebSocket/polling sync behave on older iPads or different browsers?
->
-> Please [**report a reproducible bug in Issues**](https://github.com/xqdwww/roon-companion/issues/new/choose) or [**share setup notes & ideas in Discussions**](https://github.com/xqdwww/roon-companion/discussions).
+Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
+
+[Download v1.0.0 and read the release notes](https://github.com/xqdwww/roon-companion/releases/tag/v1.0.0)
 
 ---
 
@@ -44,9 +40,11 @@ Control multi-zone playback from any browser, turn an old tablet (even an **iPad
 Requires **Python 3.11+**.
 
 ```bash
-git clone https://github.com/xqdwww/roon-companion.git
+git clone --branch v1.0.0 https://github.com/xqdwww/roon-companion.git
 cd roon-companion
-python -m pip install -e .
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
 cp config.example.json config.json
 ```
 
@@ -93,11 +91,11 @@ cp config.example.json config.json
 
 ## Highlights
 
-- **Zero-Build, Legacy iPad Compatible Frontend**: Pure HTML/CSS + strict ES2018 JavaScript with WebSocket + automatic HTTP polling fallback and manual theme switching — tested smoothly down to **iPad Mini 2 (iOS 12.5.8 Safari)**.
+- **Zero-Build, Legacy iPad Compatible Frontend**: Pure HTML/CSS + strict ES2018 JavaScript with WebSocket + automatic HTTP polling fallback and manual theme switching for older browsers. The compatibility target is **iOS 12.5.8 Safari on iPad mini 2**.
 - **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Dedicated `/display` mode features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
 - **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
 - **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `Beethoven 9`, `贝多芬第九`, `自新大陆`, `Chopin Nocturnes`), 41-genre explorer, Recently Added wall, and reusable filter bookmarks.
-- **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation, 5-album pre-listen preview with lock-to-reroll, plus 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
+- **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation, up to five albums in the pre-listen preview with lock-to-reroll, plus 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
 - **Daily Album Editorial & Listening Insights**: Daily album spotlight (`daily_album.py`) with local bit-depth / sample-rate / credit forensics, listening trend analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
 - **Optional Classical & Jazz Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). Generate a local `catalogue.json` via `roon-companion scan-hall` to unlock standalone or embedded (`?embed=1`) browsing, side-by-side version comparisons, and dual timed whole-work listening plans with single-unit swap.
 - **Read-Only Roon Artwork Audit & Library Workflow**: Includes [`tools/roon_image_audit.py`](tools/roon_image_audit.py) to audit missing Artist/Composer/Album artwork via the Roon Extension API, plus [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md).

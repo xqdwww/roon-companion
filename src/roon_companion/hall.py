@@ -668,6 +668,7 @@ def _render_index() -> str:
     </section>
 
     <p id="status" class="muted" role="status" aria-live="polite">正在读取馆藏…</p>
+    <button type="button" id="reset-filter" hidden>清除筛选</button>
     <ul id="albums" aria-label="馆藏专辑"></ul>
 
     <script>
@@ -685,7 +686,8 @@ def _render_index() -> str:
         var curatePlans = document.querySelector("#curate-plans");
         var curateNote = document.querySelector("#curate-note");
 
-        var allAlbums = [];
+        var resetFilter = document.querySelector("#reset-filter");
+        var allAlbums = null;
         var activeGenre = "all";
         var selectedCompare = [];
         var lastDualPlans = [];
@@ -785,8 +787,14 @@ def _render_index() -> str:
 
         function renderAlbums(albums) {{
           clearNode(list);
-          if (!Array.isArray(albums) || albums.length === 0) {{
-            status.textContent = "当前没有可展示的专辑。";
+          resetFilter.hidden = true;
+          if (albums.length === 0) {{
+            if (!allAlbums.length) {{
+              status.textContent = "音乐厅还没有专辑。用 roon-companion scan-hall 扫描音乐目录，再将配置项 hall_catalogue 指向生成的馆藏文件。";
+            }} else {{
+              status.textContent = "没有匹配的专辑。";
+              resetFilter.hidden = false;
+            }}
             return;
           }}
 
@@ -821,7 +829,9 @@ def _render_index() -> str:
             var button = document.createElement("button");
             button.type = "button";
             button.className = "primary";
-            button.textContent = "播放整张专辑";
+            button.textContent = "▶";
+            button.title = "播放整张专辑 · " + album.title;
+            button.setAttribute("aria-label", button.title);
             button.addEventListener("click", function () {{
               requestPlayback(album.id, button);
             }});
@@ -846,6 +856,7 @@ def _render_index() -> str:
         }}
 
         function renderFiltered() {{
+          if (allAlbums === null) return;
           var q = (searchInput.value || "").trim().toLowerCase();
           var filtered = allAlbums.filter(function (alb) {{
             if (activeGenre !== "all" && alb.genre !== activeGenre) {{
@@ -948,6 +959,11 @@ def _render_index() -> str:
           }});
         }});
 
+        resetFilter.addEventListener("click", function () {{
+          searchInput.value = "";
+          document.querySelector('.genre-btn[data-genre="all"]').click();
+          searchInput.focus();
+        }});
         searchInput.addEventListener("input", renderFiltered);
 
         document.querySelector("#toggle-curate").addEventListener("click", function () {{

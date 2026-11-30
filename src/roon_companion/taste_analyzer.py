@@ -91,7 +91,7 @@ class TasteAnalyzerEngine:
         self.bridge = bridge
         self.smart_radio = smart_radio
         self.settings_getter = None
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._refreshing = False
         self._state_dir = str(state_dir or os.path.dirname(db.db_path))
         os.makedirs(self._state_dir, exist_ok=True)
@@ -410,13 +410,16 @@ class TasteAnalyzerEngine:
 
     def analyze(self, force: bool = False) -> dict:
         """Compute full dynamic taste report; return cached unless stale or forced."""
-        now = int(time.time())
         with self._lock:
+            while self._refreshing:
+                cached = self._state.get("report")
+                if cached and not force:
+                    return cached
+                self._lock.wait()
+            now = int(time.time())
             cached = self._state.get("report")
             last_ts = int(self._state.get("last_analyzed_ts") or 0)
             if not force and cached and (now - last_ts) < self.interval_hours * 3600:
-                return cached
-            if self._refreshing and cached:
                 return cached
             self._refreshing = True
 
@@ -851,23 +854,28 @@ class TasteAnalyzerEngine:
                 "recommendations": recommendations,
             }
 
-            self._state["last_analyzed_ts"] = now
-            self._state["snapshot_prev"] = {
-                "max_play_id": cur_max_play_id,
-                "liked_ids": cur_liked_ids,
-                "ts": now,
-            }
-            self._state["report"] = report
-            self._save_state()
+            with self._lock:
+                self._state["last_analyzed_ts"] = now
+                self._state["snapshot_prev"] = {
+                    "max_play_id": cur_max_play_id,
+                    "liked_ids": cur_liked_ids,
+                    "ts": now,
+                }
+                self._state["report"] = report
+                self._save_state()
             return report
         finally:
-            self._refreshing = False
+            with self._lock:
+                self._refreshing = False
+                self._lock.notify_all()
 
     def dismiss_recommendation(self, rec_key: str) -> dict:
         if rec_key:
-            d = list(self._state.get("dismissed_keys") or [])
-            if rec_key not in d:
-                d.append(rec_key)
-                self._state["dismissed_keys"] = d[-200:]
-                self._save_state()
+            with self._lock:
+                self._lock.wait_for(lambda: not self._refreshing)
+                d = list(self._state.get("dismissed_keys") or [])
+                if rec_key not in d:
+                    d.append(rec_key)
+                    self._state["dismissed_keys"] = d[-200:]
+                    self._save_state()
         return self.analyze(force=True)

@@ -5,6 +5,8 @@ Importing this module never connects to Roon or touches the network.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import random
 import re
@@ -16,13 +18,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import __version__
 from .config import Config
 from .lyrics_db import T2S, norm_key
 
 APP_INFO = {
     "extension_id": "org.rooncompanion.local",
     "display_name": "Roon Companion",
-    "display_version": "0.2.0",
+    "display_version": __version__,
     "publisher": "roon-companion contributors",
     "email": "noreply@example.invalid",
 }
@@ -86,13 +89,233 @@ MOOD_SCENES = {
     },
 }
 
+# Mood fallback is deliberately positive: only a scene made entirely from
+# known style words and natural request fillers may start a mood radio. Any
+# remaining name/descriptor is treated as an unresolved library request.
+_NATURAL_DJ_MOOD_KEYWORDS = (
+    (("爵士", "jazz", "萨克斯", "微醺", "酒吧", "深夜"), "jazz_night"),
+    (("古典", "交响", "协奏", "钢琴", "小提琴", "大提琴", "classical"), "classical_hall"),
+    (("电影", "原声", "配乐", "游戏", "ost", "soundtrack"), "ost_cinema"),
+    (("雨", "治愈", "安静", "轻音乐", "助眠", "纯音", "发呆", "新世纪", "民谣", "吉他"), "rain_healing"),
+    (("摇滚", "燃", "日摇", "英伦", "金属", "rock", "j-rock"), "rock_energy"),
+    (("华语", "国语", "粤语", "港台", "流行", "怀旧", "人声", "日系", "j-pop"), "chinese_vocal"),
+)
+_NATURAL_DJ_FILLERS = (
+    "我", "想", "要", "听", "来", "点", "放", "播放", "一首", "一张", "一些", "首", "张",
+    "音乐", "歌曲", "歌", "的", "个", "吧", "呢", "请", "帮我", "给我", "适合", "喜欢",
+    "轻松", "舒服", "放松", "来点", "听听", "让我", "一下", "please", "play", "some", "music",
+    "listen", "want", "something",
+)
+
+
+def _natural_dj_residual(query: str) -> str:
+    residual = norm_key(query)
+    removable = list(_NATURAL_DJ_FILLERS)
+    removable.extend(term for terms, _scene in _NATURAL_DJ_MOOD_KEYWORDS for term in terms)
+    for term in sorted((norm_key(x) for x in removable if norm_key(x)), key=len, reverse=True):
+        residual = residual.replace(term, "")
+    return residual
+
+
+def _natural_dj_scene_id(query: str) -> str | None:
+    normalized = norm_key(query)
+    if not normalized:
+        return None
+    residual = _natural_dj_residual(query)
+    if residual:
+        return None
+    for terms, scene_id in _NATURAL_DJ_MOOD_KEYWORDS:
+        if any(norm_key(term) in normalized for term in terms):
+            return scene_id
+    return None
+
+
+def _natural_dj_track_matches(row: dict, query: str, scene_id: str | None) -> bool:
+    nq = norm_key(query)
+    title = norm_key(row.get("title") or "")
+    if not title:
+        return False
+    residual = _natural_dj_residual(query)
+    if not residual and title == nq:
+        return True
+    if not residual and not scene_id and nq and (nq in title or title in nq):
+        return True
+    # A pure scene request should reach the mood radio, not an arbitrary row
+    # returned by a broad album/artist substring search.
+    if scene_id:
+        return False
+    blob = norm_key(f"{row.get('artist', '')} {row.get('title', '')} {row.get('album', '')}")
+    if residual and residual in blob:
+        return True
+    parts = [norm_key(x) for x in re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]+", query)]
+    significant = [x for x in parts if x and len(x) >= 2 and x not in _NATURAL_DJ_FILLERS]
+    return bool(significant and all(x in blob for x in significant))
+
 
 def nfc(s: str | None) -> str:
     return unicodedata.normalize("NFC", s or "")
 
 
+
+class BrowseAmbiguity(ValueError):
+    """Several releases or tracks still match the visible selection."""
+
+    def __init__(self, message: str, versions=None):
+        super().__init__(message)
+        self.versions = [dict(row) for row in (versions or [])]
+
+
+class BrowseFailure(str):
+    """A string-compatible play failure carrying only this call's release choices."""
+
+    def __new__(cls, message: str, versions=None):
+        value = str.__new__(cls, message)
+        value.versions = [dict(row) for row in (versions or [])]
+        return value
+
+
+def select_browse_item(items, title, *, artist="", image_key="", track=False, partial=False):
+    query = nfc(title).strip().casefold()
+    if not query:
+        return None
+
+    def name(item):
+        return nfc(item.get("title")).strip().casefold()
+
+    matches = [item for item in items if name(item) == query]
+    if not matches and track:
+        matches = [item for item in items if re.sub(r"^\d+[-.]\s*", "", name(item)) == query]
+    if not matches and partial:
+        matches = [item for item in items if query in name(item)]
+    if artist:
+        artist_name = nfc(artist).strip().casefold()
+        matches = [item for item in matches if nfc(item.get("subtitle")).strip().casefold() == artist_name]
+    if image_key:
+        matches = [item for item in matches if item.get("image_key") == image_key]
+    if len(matches) > 1:
+        raise BrowseAmbiguity(f"《{title}》有多个匹配版本，无法唯一定位")
+    return matches[0] if matches else None
+
+
+def _release_identity(item: dict) -> dict:
+    metadata = item.get("metadata")
+    sources = (item, metadata) if isinstance(metadata, dict) else (item,)
+
+    def field(*names):
+        for source in sources:
+            for name in names:
+                value = source.get(name)
+                if isinstance(value, str) and value.strip():
+                    return nfc(value).strip()
+                if type(value) in (int, float):
+                    return value
+        return ""
+
+    return {
+        "title": field("title"),
+        "subtitle": field("subtitle", "artist"),
+        "image_key": field("image_key"),
+        "year": field("year", "release_year", "album_year"),
+        "edition": field("edition", "version", "release_version", "media_version"),
+    }
+
+
+def _release_key(identity: dict) -> str:
+    # Browse item keys are session-local. Only the metadata shown by the picker is stable.
+    fields = {name: str(value).casefold() for name, value in identity.items()}
+    fields["image_key"] = identity["image_key"]  # Roon artwork identifiers are opaque.
+    raw = json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "rk_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _release_candidates(matches) -> list[dict]:
+    choices = {}
+    for item in matches:
+        identity = _release_identity(item)
+        key = _release_key(identity)
+        if key in choices:
+            choices[key]["release_key"] = ""
+        else:
+            choices[key] = dict(identity, release_key=key)
+    return list(choices.values())
+
+
+def _select_release_item(items, title: str, *, artist="", image_key="", release_key=""):
+    query = nfc(title).strip().casefold()
+    if not query:
+        return None
+    same_title = [item for item in items if nfc(item.get("title")).strip().casefold() == query]
+    matches = same_title
+    if artist:
+        artist_name = nfc(artist).strip().casefold()
+        matches = [
+            item for item in matches
+            if nfc(item.get("subtitle") or item.get("artist")).strip().casefold() == artist_name
+        ]
+    if image_key:
+        matches = [item for item in matches if item.get("image_key") == image_key]
+    if release_key:
+        matches = [item for item in matches if _release_key(_release_identity(item)) == release_key]
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1 and not release_key:
+        raise BrowseAmbiguity(
+            f"《{title}》有多个匹配版本，无法唯一定位", versions=_release_candidates(matches)
+        )
+    if artist or image_key or release_key:
+        raise BrowseAmbiguity(
+            f"无法确认《{title}》的所选版本，请重新选择", versions=_release_candidates(same_title)
+        )
+    return None
+
+
+def _cached_release_row(item: dict) -> dict:
+    """Keep the stable release identity needed by offline callers.
+
+    Roon browse ``item_key`` values are session-local, so callers must carry
+    the visible metadata instead.  The derived key intentionally excludes the
+    session item key and can therefore be sent back through a fresh browse.
+    """
+    identity = _release_identity(item)
+    row = {
+        "title": identity["title"],
+        "subtitle": identity["subtitle"],
+        "image_key": identity["image_key"],
+        "year": identity["year"] or None,
+        "edition": identity["edition"] or "",
+    }
+    if row["title"]:
+        row["release_key"] = _release_key(identity)
+    return row
+
+
+def group_album_search_results(results, library):
+    if not results:
+        return []
+    counts = {}
+    for row in library:
+        title = nfc(row.get("title")).strip().casefold()
+        artist = nfc(row.get("subtitle")).strip().casefold()
+        for key in {(title, artist), (title, "")}:
+            counts[key] = counts.get(key, 0) + 1
+
+    output, grouped = [], set()
+    for row in results:
+        key = (nfc(row.get("title")).strip().casefold(), nfc(row.get("subtitle")).strip().casefold())
+        if counts.get(key, 0) > 1:
+            if key in grouped:
+                continue
+            grouped.add(key)
+            row = dict(row, image_key="", year=None, match_count=counts[key])
+        output.append(row)
+    return output
+
+
 class RoonBridge:
     """Thread-safe Roon API bridge with owner-only token storage and rich offline features."""
+
+    supports_release_versions = True
 
     def __init__(
         self,
@@ -111,6 +334,7 @@ class RoonBridge:
         self.error = "尚未配置 Roon Core"
         self.lock = threading.RLock()
         self._browse_lock = threading.Lock()
+        self._last_album_tracks = None
         self._stop_ev = threading.Event()
         self._scheduler_started = False
 
@@ -419,15 +643,17 @@ class RoonBridge:
                 ]
                 self.api.browse_browse({"hierarchy": "albums", "pop_all": True})
                 albs = self._load_all_browse("albums")
-                new_albums = [
-                    {
-                        "title": nfc(x.get("title")),
-                        "subtitle": nfc(x.get("subtitle")),
-                        "image_key": x.get("image_key") or "",
-                    }
-                    for x in albs
-                    if x.get("title")
-                ]
+                new_albums = [_cached_release_row(x) for x in albs if x.get("title")]
+                release_counts: dict[str, int] = {}
+                for row in new_albums:
+                    key = row.get("release_key") or ""
+                    if key:
+                        release_counts[key] = release_counts.get(key, 0) + 1
+                for row in new_albums:
+                    key = row.get("release_key") or ""
+                    if key and release_counts.get(key, 0) > 1:
+                        # Identical visible metadata cannot identify one copy.
+                        row["release_key"] = ""
                 try:
                     self.api.browse_browse({"hierarchy": "composers", "pop_all": True})
                     comps = self._load_all_browse("composers")
@@ -678,8 +904,28 @@ class RoonBridge:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
             return False
-        self.api.play_id(zid, int(queue_item_id))
-        return True
+        from roonapi.constants import SERVICE_TRANSPORT
+
+        target = next((item for item in self.queues.get(zid, [])
+                       if item.get("queue_item_id") == int(queue_item_id)), None)
+        if target is None:
+            return False
+        reply = self.api._request(
+            SERVICE_TRANSPORT + "/play_from_here",
+            {"zone_or_output_id": zid, "queue_item_id": int(queue_item_id)},
+        )
+        if reply and reply != "MOO/1 COMPLETE Success":
+            return False
+        # Some Cores change the queue without returning a completion frame.
+        for _ in range(8):
+            zone = self.api._get_zones().get(zid, {})
+            lines = (zone.get("now_playing") or {}).get("three_line") or {}
+            head = next(iter(self.queues.get(zid, [])), {})
+            if (zone.get("state") == "playing" and head.get("queue_item_id") == int(queue_item_id)
+                    and nfc(lines.get("line1") or "") == target["title"]):
+                return True
+            time.sleep(0.12)
+        return False
 
     def seek(self, zone_id: str, seconds: int) -> bool:
         zid = self.resolve_zone_id(zone_id)
@@ -802,39 +1048,30 @@ class RoonBridge:
 
     # --- Browse & Play ---
     def _browse_navigate_and_act(
-        self, zid: str, path: list[str], action: str = "Play Now", hierarchy: str = "browse"
+        self, zid: str, path: list[str], action: str = "Play Now", hierarchy: str = "browse",
+        artist: str = "", image_key: str = "", release_key: str = ""
     ) -> tuple[bool, str]:
         with self._browse_lock:
             self.api.browse_browse({"hierarchy": hierarchy, "pop_all": True, "zone_or_output_id": zid})
-            for el in path:
+            for idx, el in enumerate(path):
                 items = self._load_all_browse(hierarchy, zid)
-                el_n = nfc(el).strip()
-                el_l = el_n.lower()
-
-                def _strip_num(t: str) -> str:
-                    return re.sub(r"^\d+[-.]\s*", "", nfc(t)).strip()
-
-                hit = next(
-                    (
-                        x
-                        for x in items
-                        if nfc(x.get("title")) == el_n
-                        or _strip_num(x.get("title") or "").lower() == el_l
-                    ),
-                    None,
-                )
-                if not hit:
-                    hit = next((x for x in items if el_l == nfc(x.get("title")).lower()), None)
-                if not hit:
-                    hit = next(
-                        (
-                            x
-                            for x in items
-                            if el_l in nfc(x.get("title")).lower()
-                            or el_l in _strip_num(x.get("title") or "").lower()
-                        ),
-                        None,
-                    )
+                album = hierarchy == "albums" and idx == 0
+                try:
+                    if album:
+                        hit = _select_release_item(
+                            items,
+                            el,
+                            artist=artist,
+                            image_key=image_key,
+                            release_key=release_key,
+                        )
+                    else:
+                        hit = select_browse_item(
+                            items, el, track=hierarchy == "albums" and idx > 0,
+                            partial=hierarchy != "albums",
+                        )
+                except BrowseAmbiguity as exc:
+                    return False, BrowseFailure(str(exc), exc.versions if album else [])
                 if not hit:
                     return False, f"未在 Roon 找到：{el}"
                 self.api.browse_browse(
@@ -855,8 +1092,7 @@ class RoonBridge:
                     act_item = next(
                         (x for x in sub if nfc(x.get("title")).lower() == action.lower()), None
                     )
-                    if not act_item and sub:
-                        act_item = sub[0]
+
             if not act_item:
                 return False, f"未找到播放动作：{action}"
             self.api.browse_browse(
@@ -864,7 +1100,8 @@ class RoonBridge:
             )
             return True, "OK"
 
-    def play_album(self, album_id: str, zone_id: str) -> bool:
+    def play_album(self, album_id: str, zone_id: str, *, artist: str = "", image_key: str = "",
+        release_key: str = "") -> bool:
         """Play album by title or Roon item id (compatible with Concert Hall and unit tests)."""
         with self.lock:
             if self.api is None:
@@ -872,62 +1109,103 @@ class RoonBridge:
             zid = zone_id if zone_id in (self.api.zones or {}) else self.resolve_zone_id(zone_id)
             if not zid or zid not in (self.api.zones or {}):
                 return False
-        if self.albums_cache:
-            ok, _ = self.play_album_by_title(zid, album_id)
-            if ok:
-                return True
+        if release_key or artist or image_key or any(
+            nfc(row.get("title")).casefold() == nfc(album_id).casefold()
+            for row in self.albums_cache
+        ):
+            ok, _ = self.play_album_by_title(
+                zid,
+                album_id,
+                artist=artist,
+                image_key=image_key,
+                release_key=release_key,
+            )
+            return ok
         if hasattr(self.api, "play_id"):
             return bool(self.api.play_id(zid, album_id))
         return False
 
     def play_album_by_title(
-        self, zone_id: str, album_title: str, action: str = "Play Now", keep_radio: bool = False
+        self, zone_id: str, album_title: str, action: str = "Play Now", keep_radio: bool = False,
+        *, artist: str = "", image_key: str = "", release_key: str = ""
     ) -> tuple[bool, str]:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
             return False, "Roon 未连接"
-        if not keep_radio and action == "Play Now":
+        ok, message = self._browse_navigate_and_act(
+            zid,
+            [album_title],
+            action=action,
+            hierarchy="albums",
+            artist=artist,
+            image_key=image_key,
+            release_key=release_key,
+        )
+        if ok and not keep_radio and action == "Play Now":
             self.album_radio.pop(zid, None)
-        return self._browse_navigate_and_act(zid, [album_title], action=action, hierarchy="albums")
+        return ok, message
 
-    def get_album_tracks(self, zone_id: str, album_title: str) -> list[dict]:
+    def get_album_tracks(
+        self, zone_id: str, album_title: str, artist: str = "", image_key: str = "", release_key: str = ""
+    ) -> list[dict]:
+        return self.get_release_tracks(zone_id, album_title, artist, image_key, release_key)
+
+    def get_release_tracks(
+        self, zone_id: str, album_title: str, artist: str = "", image_key: str = "", release_key: str = ""
+    ) -> list[dict]:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api or not hasattr(self.api, "browse_browse"):
             return []
         with self._browse_lock:
+            identity = (zid, album_title, artist, image_key, release_key)
+            cached = self._last_album_tracks
+            if (cached and cached[0] is self.api and cached[1] is self.albums_cache
+                    and cached[2] == identity and time.monotonic() < cached[3]):
+                return [dict(row) for row in cached[4]]
             self.api.browse_browse({"hierarchy": "albums", "pop_all": True, "zone_or_output_id": zid})
             items = self._load_all_browse("albums", zid)
-            hit = next((x for x in items if nfc(x.get("title")) == nfc(album_title)), None)
-            if not hit:
-                hit = next(
-                    (x for x in items if nfc(album_title).lower() == nfc(x.get("title")).lower()),
-                    None,
-                )
-            if not hit:
-                hit = next(
-                    (x for x in items if nfc(album_title).lower() in nfc(x.get("title")).lower()),
-                    None,
-                )
+            hit = _select_release_item(
+                items,
+                album_title,
+                artist=artist,
+                image_key=image_key,
+                release_key=release_key,
+            )
             if not hit:
                 return []
             self.api.browse_browse(
                 {"hierarchy": "albums", "item_key": hit["item_key"], "zone_or_output_id": zid}
             )
             items = self._load_all_browse("albums", zid)
-            return [
-                {"title": nfc(x.get("title")), "subtitle": nfc(x.get("subtitle"))}
+            album_artist = nfc(hit.get("subtitle") or hit.get("artist") or "")
+            out = [
+                {
+                    "title": nfc(x.get("title")),
+                    "subtitle": nfc(x.get("subtitle")),
+                    "album_artist": album_artist,
+                }
                 for x in items
                 if nfc(x.get("title")) and nfc(x.get("title")) != "Play Album"
             ]
+            if out:
+                self._last_album_tracks = (self.api, self.albums_cache, identity, time.monotonic() + 15, out)
+            return [dict(row) for row in out]
 
     def play_track_in_album(
-        self, zone_id: str, album_title: str, track_title: str, action: str = "Play Now"
+        self, zone_id: str, album_title: str, track_title: str, action: str = "Play Now",
+        *, artist: str = "", image_key: str = "", release_key: str = ""
     ) -> tuple[bool, str]:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
             return False, "Roon 未连接"
         return self._browse_navigate_and_act(
-            zid, [album_title, track_title], action=action, hierarchy="albums"
+            zid,
+            [album_title, track_title],
+            action=action,
+            hierarchy="albums",
+            artist=artist,
+            image_key=image_key,
+            release_key=release_key,
         )
 
     def play_work_tracks(
@@ -938,39 +1216,19 @@ class RoonBridge:
             return False, "Roon 未连接"
         if not track_queries:
             return self.play_album_by_title(zid, album_title, action=action)
-        if action == "Play Now":
-            self.album_radio.pop(zid, None)
         with self._browse_lock:
             self.api.browse_browse({"hierarchy": "albums", "pop_all": True, "zone_or_output_id": zid})
             albs = self._load_all_browse("albums", zid)
-            hit_alb = next((x for x in albs if nfc(x.get("title")) == nfc(album_title)), None)
-            if not hit_alb:
-                hit_alb = next(
-                    (x for x in albs if nfc(album_title).lower() == nfc(x.get("title")).lower()),
-                    None,
-                )
-            if not hit_alb:
-                hit_alb = next(
-                    (x for x in albs if nfc(album_title).lower() in nfc(x.get("title")).lower()),
-                    None,
-                )
+            try:
+                hit_alb = select_browse_item(albs, album_title)
+            except BrowseAmbiguity as exc:
+                return False, str(exc)
             if not hit_alb:
                 return False, f"未在 Roon 找到专辑：{album_title}"
             self.api.browse_browse(
                 {"hierarchy": "albums", "item_key": hit_alb["item_key"], "zone_or_output_id": zid}
             )
             tracks = self._load_all_browse("albums", zid)
-
-            def _find_track(items_list: list[dict], q: str):
-                ql = nfc(str(q or "")).strip().lower()
-                if not ql:
-                    return None
-                m_pref = next(
-                    (x for x in items_list if nfc(x.get("title")).lower().startswith(ql)), None
-                )
-                if m_pref:
-                    return m_pref
-                return next((x for x in items_list if ql in nfc(x.get("title")).lower()), None)
 
             played = 0
             for idx, q in enumerate(track_queries):
@@ -979,17 +1237,20 @@ class RoonBridge:
                         {"hierarchy": "albums", "pop_all": True, "zone_or_output_id": zid}
                     )
                     albs2 = self._load_all_browse("albums", zid)
-                    ha2 = next(
-                        (x for x in albs2 if nfc(x.get("title")) == nfc(hit_alb.get("title"))),
-                        None,
-                    )
+                    try:
+                        ha2 = select_browse_item(albs2, hit_alb["title"], artist=hit_alb.get("subtitle"), image_key=hit_alb.get("image_key"))
+                    except BrowseAmbiguity as exc:
+                        return False, str(exc)
                     if not ha2:
                         break
                     self.api.browse_browse(
                         {"hierarchy": "albums", "item_key": ha2["item_key"], "zone_or_output_id": zid}
                     )
                     tracks = self._load_all_browse("albums", zid)
-                tr_hit = _find_track(tracks, q)
+                try:
+                    tr_hit = select_browse_item(tracks, q, track=True, partial=True)
+                except BrowseAmbiguity as exc:
+                    return False, str(exc)
                 if not tr_hit:
                     continue
                 self.api.browse_browse(
@@ -1010,12 +1271,13 @@ class RoonBridge:
                         act_item = next(
                             (x for x in sub if nfc(x.get("title")).lower() == want_act.lower()), None
                         )
-                        if not act_item and sub and played == 0:
-                            act_item = sub[0]
+
                 if act_item:
                     self.api.browse_browse(
                         {"hierarchy": "albums", "item_key": act_item["item_key"], "zone_or_output_id": zid}
                     )
+                    if played == 0 and action == "Play Now":
+                        self.album_radio.pop(zid, None)
                     played += 1
 
             if played == 0:
@@ -1401,15 +1663,16 @@ class RoonBridge:
                         {"hierarchy": "browse", "item_key": hit["item_key"], "zone_or_output_id": zid}
                     )
                 albs = self._load_all_browse("browse", zid)
-                out = [
-                    {
-                        "title": nfc(x.get("title")),
-                        "subtitle": nfc(x.get("subtitle")),
-                        "image_key": x.get("image_key") or "",
-                    }
-                    for x in albs
-                    if x.get("title")
-                ]
+                out = [_cached_release_row(x) for x in albs if x.get("title")]
+                release_counts: dict[str, int] = {}
+                for row in out:
+                    key = row.get("release_key") or ""
+                    if key:
+                        release_counts[key] = release_counts.get(key, 0) + 1
+                for row in out:
+                    key = row.get("release_key") or ""
+                    if key and release_counts.get(key, 0) > 1:
+                        row["release_key"] = ""
                 self.genre_albums_cache[genre_name] = out
                 return out
             except Exception:
@@ -1440,8 +1703,20 @@ class RoonBridge:
             seen: set[str] = set()
             for g in genres:
                 for a in self.get_genre_albums(g):
-                    if a["title"] not in seen:
-                        seen.add(a["title"])
+                    release = a.get("release_key") or ""
+                    pool_key = release or json.dumps(
+                        {
+                            "title": a.get("title") or "",
+                            "subtitle": a.get("subtitle") or a.get("artist") or "",
+                            "image_key": a.get("image_key") or "",
+                            "year": a.get("year") or "",
+                            "edition": a.get("edition") or "",
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    )
+                    if pool_key not in seen:
+                        seen.add(pool_key)
                         pool.append(a)
         if not pool:
             return False, f"流派 {genres} 下未找到专辑"
@@ -1464,7 +1739,15 @@ class RoonBridge:
             self.api.shuffle(zid, False)
         except Exception:
             pass
-        ok, msg = self.play_album_by_title(zid, pick["title"], action=action, keep_radio=True)
+        ok, msg = self.play_album_by_title(
+            zid,
+            pick["title"],
+            action=action,
+            keep_radio=True,
+            artist=pick.get("subtitle") or pick.get("artist") or "",
+            image_key=pick.get("image_key") or "",
+            release_key=pick.get("release_key") or "",
+        )
         self._emit_state()
         return ok, (f"正在整专播放：{pick['title']} — {pick['subtitle']}" if ok else msg)
 
@@ -1510,14 +1793,41 @@ class RoonBridge:
 
         ql = q.lower().strip()
         nq = norm_key(q)
+        scene_id = _natural_dj_scene_id(q)
+        exact_title_alb = [
+            a
+            for a in self.albums_cache
+            if a["title"].lower() == ql
+        ]
+        if len(exact_title_alb) > 1:
+            return False, f"《{q}》有多个匹配版本，无法唯一定位"
+        if exact_title_alb:
+            pick = exact_title_alb[0]
+            ok, msg = self.play_album_by_title(
+                zid,
+                pick["title"],
+                action="Play Now",
+                artist=pick.get("subtitle") or pick.get("artist") or "",
+                image_key=pick.get("image_key") or "",
+                release_key=pick.get("release_key") or "",
+            )
+            return ok, (f"已为你播放《{pick['title']}》— {pick['subtitle']}{sleep_note}" if ok else msg)
+
         exact_artist_alb = [
             a
             for a in self.albums_cache
-            if a["title"].lower() == ql or a["subtitle"].lower() == ql
+            if a["subtitle"].lower() == ql
         ]
         if exact_artist_alb:
             pick = random.choice(exact_artist_alb[:8])
-            ok, msg = self.play_album_by_title(zid, pick["title"], action="Play Now")
+            ok, msg = self.play_album_by_title(
+                zid,
+                pick["title"],
+                action="Play Now",
+                artist=pick.get("subtitle") or pick.get("artist") or "",
+                image_key=pick.get("image_key") or "",
+                release_key=pick.get("release_key") or "",
+            )
             return ok, (f"已为你播放《{pick['title']}》— {pick['subtitle']}{sleep_note}" if ok else msg)
 
         tracks = self.db.search_indexed_tracks(q, limit=25) if self.db else []
@@ -1533,6 +1843,17 @@ class RoonBridge:
                     if all(norm_key(tk) in norm_key(f"{r['artist']} {r['title']} {r['album']}") for tk in toks)
                 ]
         if tracks:
+            if not scene_id:
+                matched_tracks = [
+                    row for row in tracks if _natural_dj_track_matches(row, q, scene_id)
+                ]
+                identities = {
+                    (norm_key(row.get("artist") or ""), norm_key(row.get("album") or ""))
+                    for row in matched_tracks
+                }
+                if len(identities) > 1:
+                    return False, f"曲目「{q}」有多个匹配版本，无法唯一定位"
+
             def _tscore(r):
                 nt_r = norm_key(r["title"])
                 sc = 0
@@ -1548,9 +1869,9 @@ class RoonBridge:
 
             tracks.sort(key=_tscore, reverse=True)
             best_t = tracks[0]
-            if norm_key(best_t["title"]) == nq or not any(
+            if _natural_dj_track_matches(best_t, q, scene_id) and (norm_key(best_t["title"]) == nq or not any(
                 ql in a["title"].lower() or ql in a["subtitle"].lower() for a in self.albums_cache
-            ):
+            )):
                 alb_name = best_t["album"]
                 if alb_name:
                     ok, msg = self.play_track_in_album(
@@ -1564,25 +1885,23 @@ class RoonBridge:
         ]
         if partial_alb:
             pick = random.choice(partial_alb[:8])
-            ok, msg = self.play_album_by_title(zid, pick["title"], action="Play Now")
+            ok, msg = self.play_album_by_title(
+                zid,
+                pick["title"],
+                action="Play Now",
+                artist=pick.get("subtitle") or pick.get("artist") or "",
+                image_key=pick.get("image_key") or "",
+                release_key=pick.get("release_key") or "",
+            )
             return ok, (f"已为你播放《{pick['title']}》— {pick['subtitle']}{sleep_note}" if ok else msg)
 
-        kw_mood = [
-            (["爵士", "jazz", "萨克斯", "微醺", "酒吧", "深夜"], "jazz_night"),
-            (["古典", "交响", "协奏", "莫扎特", "贝多芬", "巴赫", "肖邦", "钢琴", "小提琴", "大提琴", "classical"], "classical_hall"),
-            (["电影", "原声", "配乐", "久石让", "宫崎骏", "游戏", "ost", "soundtrack"], "ost_cinema"),
-            (["雨", "治愈", "安静", "轻音乐", "助眠", "纯音", "发呆", "新世纪", "民谣", "吉他"], "rain_healing"),
-            (["摇滚", "燃", "日摇", "英伦", "金属", "rock", "j-rock"], "rock_energy"),
-            (["华语", "国语", "粤语", "港台", "流行", "怀旧", "人声", "日系", "j-pop"], "chinese_vocal"),
-        ]
-        for kws, sc_id in kw_mood:
-            if any(k in ql for k in kws):
-                ok, msg = self.play_mood(zid, sc_id, mode="album")
-                return ok, f"{msg}{sleep_note}"
+        if scene_id:
+            ok, msg = self.play_mood(zid, scene_id, mode="album")
+            return ok, f"{msg}{sleep_note}"
 
         if tracks:
             best_t = tracks[0]
-            if best_t.get("album"):
+            if _natural_dj_track_matches(best_t, q, scene_id) and best_t.get("album"):
                 ok, msg = self.play_track_in_album(
                     zid, best_t["album"], best_t["title"], action="Play Now"
                 )
@@ -1786,7 +2105,7 @@ class RoonBridge:
                         _, chosen_it = random.choice(alb_starts[1:])
                         qid = chosen_it.get("queue_item_id")
                         if qid is not None:
-                            self.api.play_id(zid, int(qid))
+                            self.play_queue_item(zid, qid)
                 else:
                     if not already_shuffled:
                         self.api.shuffle(zid, True)

@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 1.0.0 · 2026-11-30
+
+First tagged release for the self-hosted Roon web remote.
+
+- Select a playback room from the compact output menu on the remote or tablet display.
+- Pick between matching album editions when Roon provides distinct metadata. View track durations, total time and favorites together.
+- Album artwork loads in token-protected rooms on both screens. External artwork requests keep their original URLs.
+- Opening multiple screens on first use now shares one listening report while it is being prepared.
+- Keep the latest search results when earlier network requests finish late. Queue navigation checks the result reported by Roon.
+- Preview radio selections with their actual size and receive feedback when a requested recording cannot be identified.
+- Install in a Python 3.11+ virtual environment. Run `roon-companion --help` or `--version` before configuring a server.
+
+## 0.2.0 development series
 
 - Switched license to **GPL-2.0-or-later** to align cleanly with `mutagen` and the sibling `music-library-organizer` repository.
 - Upgraded `RoonBridge` with live seek interpolation, queue callbacks, Browse API album/track/composer/genre/playlist/live-radio playback, sleep timer fade-out, music alarms, natural-language DJ, and real-time max-volume guard while preserving `0600` owner-only token enforcement.

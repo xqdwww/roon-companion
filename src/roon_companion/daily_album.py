@@ -843,14 +843,17 @@ class DailyAlbumCurator:
         res["theme_name"] = theme_name
         res["is_today"] = is_today
         res["issue_no"] = max(1, len(self.history))
-        # Ensure live Roon image_key if available now
         if not res.get("image_key") and self.bridge.albums_cache:
-            nk = _norm(res.get("display_album") or res.get("album"))
-            for a in self.bridge.albums_cache:
-                if _norm(a.get("title", "")) == nk:
-                    res["image_key"] = a.get("image_key")
-                    res["album"] = a.get("title")
-                    break
+            title = _norm(res.get("album") or res.get("display_album"))
+            artist = _norm(res.get("artist") or "")
+            matches = [
+                row for row in self.bridge.albums_cache
+                if _norm(row.get("title") or "") == title
+                and (not artist or _norm(row.get("subtitle") or "") == artist)
+            ]
+            if len(matches) == 1:
+                res["image_key"] = matches[0].get("image_key")
+                res["album"] = matches[0]["title"]
         if res.get("image_key"):
             res["cover_url"] = f"/api/cover/{urllib.parse.quote(res['image_key'])}?size=600"
         elif res.get("cover_path"):

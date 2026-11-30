@@ -22,7 +22,7 @@ from pathlib import Path
 APP_INFO = {
     "extension_id": "org.rooncompanion.image_audit",
     "display_name": "Roon Image Audit",
-    "display_version": "0.2.0",
+    "display_version": "1.0.0",
     "publisher": "roon-companion contributors",
     "email": "noreply@example.invalid",
 }

@@ -65,6 +65,41 @@ html, body {
   display: inline-flex; align-items: center; justify-content: center;
 }
 .hbtn.active { border-color: var(--gold); color: var(--gold); background: rgba(230,191,103,0.16); }
+.disp-zone-picker { position: relative; }
+.disp-zone-toggle {
+  width: 44px; min-width: 44px; padding: 0;
+}
+.disp-zone-toggle svg { width: 18px; height: 18px; pointer-events: none; }
+.disp-zone-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 46;
+  width: 280px; max-width: calc(100vw - 32px); max-height: 60vh;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 6px; border: 1px solid rgba(255,255,255,0.16); border-radius: 14px;
+  background: rgba(16, 18, 26, 0.96); color: var(--text);
+  box-shadow: 0 14px 34px rgba(0,0,0,0.55);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+}
+.disp-zone-menu[hidden] { display: none; }
+.disp-zone-option {
+  display: flex; align-items: center; width: 100%; min-height: 42px;
+  padding: 8px 10px; border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px;
+  line-height: 1.35; text-align: left; cursor: pointer; touch-action: manipulation;
+}
+.disp-zone-option + .disp-zone-option { margin-top: 3px; }
+.disp-zone-option:hover, .disp-zone-option:focus-visible { background: rgba(255,255,255,0.10); outline: none; }
+.disp-zone-option[aria-selected="true"] {
+  background: rgba(230,191,103,0.16); border-color: rgba(230,191,103,0.34); color: var(--gold);
+}
+.disp-zone-option-label {
+  flex: 1 1 auto; min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;
+}
+.disp-zone-option-check {
+  width: 20px; margin-left: 8px; flex-shrink: 0;
+  color: var(--gold); font-weight: 800; text-align: center; opacity: 0;
+}
+.disp-zone-option[aria-selected="true"] .disp-zone-option-check { opacity: 1; }
+.disp-zone-empty { padding: 10px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .vol-hud {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 999px;
   background: rgba(15, 17, 25, 0.78); border: 1px solid rgba(255,255,255,0.16);
@@ -103,17 +138,6 @@ html, body {
 .inst-kicker {
   font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--gold); margin-bottom: 12px;
-}
-.inst-title {
-  font-family: Georgia, "Songti SC", "STSong", serif;
-  font-size: 30px; font-size: clamp(24px, 2.8vw, 34px); font-weight: 700; line-height: 1.32;
-  color: #f5f5f7;
-}
-.inst-sub {
-  margin-top: 12px; font-size: 18px; color: #c4c3cc; font-weight: 500; line-height: 1.45;
-}
-.inst-alb {
-  margin-top: 6px; font-size: 15px; color: #9c9890; line-height: 1.45;
 }
 .inst-upnext {
   margin-top: 26px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.10);
@@ -272,7 +296,8 @@ html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
   background: radial-gradient(circle at 40% 42%, rgba(28,32,48,0.46), rgba(4,5,8,0.97));
   transition: transform 1.8s ease;
 }
-#clockScreen.open { display: flex; }
+body.standby #clockScreen { display: flex; }
+body.standby #stage, body.standby #miniClock { visibility: hidden; }
 .clk-layout { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 1040px; }
 .clk-left { flex: 1; text-align: center; padding-right: 28px; }
 .clk-time {
@@ -354,7 +379,20 @@ html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
 <div id="dispToast"></div>
 
 <div id="hud" class="hud visible">
-  <div id="hudZones" class="hud-group"></div>
+  <div id="hudZones" class="hud-group">
+    <div id="dispZonePicker" class="disp-zone-picker" onclick="event.stopPropagation()">
+      <button id="dispZoneToggle" type="button" class="hbtn disp-zone-toggle"
+              onclick="event.stopPropagation(); toggleDispZonePicker()"
+              data-tip="切换播放输出" aria-label="选择播放输出"
+              aria-haspopup="listbox" aria-expanded="false" aria-controls="dispZoneMenu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 19V5"></path><path d="m4 8 3-3 3 3"></path>
+          <path d="M17 5v14"></path><path d="m14 16 3 3 3-3"></path>
+        </svg>
+      </button>
+      <div id="dispZoneMenu" class="disp-zone-menu" role="listbox" aria-label="选择播放输出" hidden></div>
+    </div>
+  </div>
   <div class="hud-group">
     <button id="btnPP" class="hbtn" onclick="ctrl('playpause')" aria-label="播放暂停">⏯</button>
     <div id="volHud" class="vol-hud" style="display:none">
@@ -422,7 +460,7 @@ html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
         <img id="clkImg" alt="">
         <div style="text-align:left;min-width:0">
           <div id="clkTrack" style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px"></div>
-          <div style="font-size:12px;color:var(--gold);margin-top:2px">轻点继续播放 ▶</div>
+          <div id="clkAction" style="font-size:12px;color:var(--gold);margin-top:2px">继续播放 ▶</div>
         </div>
       </div>
     </div>
@@ -442,6 +480,7 @@ html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
   </div>
 </div>
 
+<script src="/static/assets.js"></script>
 <script>
 var $ = function(id) { return document.getElementById(id); };
 var esc = function(s) {
@@ -472,11 +511,7 @@ function authHeaders(base) {
   if (tok) h.Authorization = 'Bearer ' + tok;
   return h;
 }
-function assetUrl(url) {
-  var tok = getAuthToken();
-  if (!tok || !url) return url;
-  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(tok);
-}
+
 
 var state = null;
 var selectedZoneId = localStorage.getItem('roon_display_zone') || '';
@@ -503,7 +538,16 @@ function showToast(msg) {
 function showHUD() {
   $('hud').classList.add('visible');
   clearTimeout(hudTimer);
-  hudTimer = setTimeout(function() { $('hud').classList.remove('visible'); }, 4500);
+  hudTimer = setTimeout(hideHUDWhenIdle, 4500);
+}
+function hideHUDWhenIdle() {
+  var zoneMenu = $('dispZoneMenu');
+  var moreMenu = $('dispMoreMenu');
+  if ((zoneMenu && !zoneMenu.hidden) || (moreMenu && moreMenu.classList.contains('open'))) {
+    hudTimer = setTimeout(hideHUDWhenIdle, 4500);
+    return;
+  }
+  $('hud').classList.remove('visible');
 }
 ['mousemove','touchstart','click'].forEach(function(ev) {
   window.addEventListener(ev, showHUD, {passive:true});
@@ -607,8 +651,7 @@ function getZone() {
   if (!state || !state.zones || !state.zones.length) return null;
   var z = null;
   for (var i = 0; i < state.zones.length; i++) {
-    var zid = state.zones[i].zone_id || state.zones[i].id;
-    if (zid === selectedZoneId) { z = state.zones[i]; break; }
+    if (dispZoneId(state.zones[i]) === String(selectedZoneId || '')) { z = state.zones[i]; break; }
   }
   if (!z) {
     for (var j = 0; j < state.zones.length; j++) {
@@ -616,26 +659,162 @@ function getZone() {
     }
     if (!z) z = state.zones[0];
   }
-  selectedZoneId = z.zone_id || z.id;
+  selectedZoneId = dispZoneId(z);
   return z;
 }
-var _dispZoneIds = [];
 var _dispLyricTimes = [];
 var _dispUserScrollTs = 0;
+var _dispZonePickerSignature = '';
+function dispZoneId(zone) {
+  if (!zone) return '';
+  var raw = zone.zone_id !== undefined ? zone.zone_id : zone.id;
+  return String(raw === null || raw === undefined ? '' : raw);
+}
+function dispZoneName(zone) {
+  return String(zone && zone.name ? zone.name : (document.documentElement.lang === 'en' ? 'Unnamed zone' : '未命名音区'));
+}
+function dispZonePickerOptions() {
+  var menu = $('dispZoneMenu');
+  return menu ? menu.querySelectorAll('.disp-zone-option') : [];
+}
+function dispZonePickerFocusOption(id) {
+  var options = dispZonePickerOptions();
+  var wanted = String(id || '');
+  for (var i = 0; i < options.length; i++) {
+    if (options[i].getAttribute('data-zone-id') === wanted) return options[i];
+  }
+  return null;
+}
+function renderDispZonePicker(zones, cur) {
+  var toggle = $('dispZoneToggle');
+  var menu = $('dispZoneMenu');
+  if (!toggle || !menu) return;
+  var open = !menu.hidden;
+  var active = document.activeElement;
+  var activeZoneId = active && active.classList && active.classList.contains('disp-zone-option')
+    ? active.getAttribute('data-zone-id') : '';
+  var curId = cur ? dispZoneId(cur) : '';
+  var curName = cur ? dispZoneName(cur) : (document.documentElement.lang === 'en' ? 'No audio zones available' : '暂无可用音频区域');
+  var label = (document.documentElement.lang === 'en' ? 'Switch output, current: ' : '切换播放输出，当前：') + curName;
+  toggle.setAttribute('aria-label', label);
+  toggle.setAttribute('data-tip', document.documentElement.lang === 'en' ? 'Switch output' : '切换播放输出');
+  toggle.setAttribute('title', label);
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.classList.toggle('active', open);
+  menu.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Choose playback output' : '选择播放输出');
+
+  var signature = zones.map(function(zone) { return dispZoneId(zone) + '\u001f' + dispZoneName(zone); }).join('\u001e');
+  if (signature !== _dispZonePickerSignature) {
+    menu.innerHTML = zones.length ? zones.map(function(zone) {
+      var zid = dispZoneId(zone);
+      var selected = !!cur && zid === curId;
+      return '<button type="button" class="disp-zone-option" role="option" tabindex="-1" data-zone-id="' + esc(zid) + '" aria-selected="' + String(selected) + '" onclick="selectDispZoneFromPicker(this)">' +
+        '<span class="disp-zone-option-label">' + esc(dispZoneName(zone)) + '</span>' +
+        '<span class="disp-zone-option-check" aria-hidden="true">✓</span></button>';
+    }).join('') : '<div class="disp-zone-empty" role="option" aria-disabled="true">' + esc(curName) + '</div>';
+    _dispZonePickerSignature = signature;
+    if (open && activeZoneId) {
+      var restored = dispZonePickerFocusOption(activeZoneId);
+      if (restored) restored.focus(); else toggle.focus();
+    }
+  }
+  var options = dispZonePickerOptions();
+  for (var i = 0; i < options.length; i++) {
+    var selected = !!cur && options[i].getAttribute('data-zone-id') === curId;
+    options[i].setAttribute('aria-selected', String(selected));
+  }
+}
+function openDispZonePicker(focusMode) {
+  var toggle = $('dispZoneToggle');
+  var menu = $('dispZoneMenu');
+  if (!toggle || !menu) return;
+  menu.hidden = false;
+  toggle.setAttribute('aria-expanded', 'true');
+  toggle.classList.add('active');
+  showHUD();
+  var options = dispZonePickerOptions();
+  if (!options.length) { toggle.focus(); return; }
+  var target = null;
+  if (focusMode === 'first') target = options[0];
+  else if (focusMode === 'last') target = options[options.length - 1];
+  else {
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].getAttribute('aria-selected') === 'true') { target = options[i]; break; }
+    }
+    target = target || options[0];
+  }
+  target.focus();
+}
+function closeDispZonePicker(restoreFocus) {
+  var toggle = $('dispZoneToggle');
+  var menu = $('dispZoneMenu');
+  if (!toggle || !menu) return;
+  menu.hidden = true;
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.classList.remove('active');
+  if (restoreFocus) toggle.focus();
+}
+function toggleDispZonePicker() {
+  var menu = $('dispZoneMenu');
+  if (!menu || menu.hidden) { toggleDispMore(false); openDispZonePicker(); }
+  else closeDispZonePicker(true);
+}
+function selectDispZoneFromPicker(button) {
+  if (!button) return;
+  var zid = button.getAttribute('data-zone-id');
+  if (!zid) return;
+  pickZone(zid);
+  closeDispZonePicker(true);
+  showHUD();
+}
+function handleDispZonePickerKeydown(e) {
+  var toggle = $('dispZoneToggle');
+  var menu = $('dispZoneMenu');
+  if (!toggle || !menu) return;
+  var key = e.key;
+  if (key === 'Escape' && !menu.hidden) {
+    e.preventDefault(); closeDispZonePicker(true); return;
+  }
+  if (menu.hidden) {
+    if (e.target === toggle && (key === 'ArrowDown' || key === 'ArrowUp')) {
+      e.preventDefault(); openDispZonePicker(key === 'ArrowUp' ? 'last' : 'first');
+    }
+    return;
+  }
+  if (key === 'Tab') { closeDispZonePicker(false); return; }
+  var options = dispZonePickerOptions();
+  var active = document.activeElement;
+  var index = -1;
+  for (var i = 0; i < options.length; i++) if (options[i] === active) { index = i; break; }
+  if (index < 0) return;
+  if (key === 'Enter' || key === ' ') {
+    e.preventDefault(); selectDispZoneFromPicker(options[index]); return;
+  }
+  var next = index;
+  if (key === 'ArrowDown') next = Math.min(options.length - 1, index + 1);
+  else if (key === 'ArrowUp') next = Math.max(0, index - 1);
+  else if (key === 'Home') next = 0;
+  else if (key === 'End') next = options.length - 1;
+  else return;
+  e.preventDefault(); options[next].focus();
+}
 function toggleDispMore(forceOpen) {
   var m = $('dispMoreMenu');
   if (!m) return;
+  closeDispZonePicker(false);
   if (typeof forceOpen === 'boolean') m.classList.toggle('open', forceOpen);
   else m.classList.toggle('open');
   if (m.classList.contains('open')) showHUD();
 }
 document.addEventListener('click', function() { toggleDispMore(false); });
-function pickZoneIdx(i) {
-  if (_dispZoneIds[i]) pickZone(_dispZoneIds[i]);
-}
+document.addEventListener('click', function(e) {
+  var picker = $('dispZonePicker');
+  if (picker && !picker.contains(e.target)) closeDispZonePicker(false);
+});
+document.addEventListener('keydown', handleDispZonePickerKeydown);
 function pickZone(zid) {
-  selectedZoneId = zid;
-  localStorage.setItem('roon_display_zone', zid);
+  selectedZoneId = String(zid);
+  localStorage.setItem('roon_display_zone', selectedZoneId);
   lastLyrSig = '';
   render();
 }
@@ -652,7 +831,7 @@ function postJson(url, data) {
 }
 function ctrl(action) {
   var z = getZone(); if (!z) return;
-  postJson('/api/control', {zone_id: z.zone_id || z.id, action: action});
+  postJson('/api/control', {zone_id: z.zone_id || z.id, action: action}).then(function(result) { if (result && result.ok) pollState(); });
 }
 function stepVol(delta) {
   var z = getZone();
@@ -674,7 +853,9 @@ function clickProgress(e) {
 function resumeFromClock() {
   forceClock = false;
   $('btnClock').classList.remove('active');
-  ctrl('play');
+  var z = getZone();
+  if (z && z.state === 'playing') render();
+  else ctrl('play');
 }
 
 function loadStandbyDaily() {
@@ -694,12 +875,21 @@ function loadStandbyDaily() {
 }
 function playStandbyDaily() {
   if (!standbyDaily) return;
+  var album = standbyDaily;
   var z = getZone();
-  postJson('/api/library/play_album', {zone_id: z ? (z.zone_id || z.id) : null, album: standbyDaily.album, action: 'Play Now'}).then(function(r) {
+  postJson('/api/library/play_album', {zone_id: z ? (z.zone_id || z.id) : null, album: album.album, album_artist: album.artist || '', album_image_key: album.image_key || '', action: 'Play Now'}).then(function(r) {
     if (r && r.ok) {
       forceClock = false;
       $('btnClock').classList.remove('active');
-      showToast('正在播放今日一碟《' + (standbyDaily.display_album || standbyDaily.album) + '》');
+      showToast('正在播放今日一碟《' + (album.display_album || album.album) + '》');
+    } else if (r && r.versions && r.versions.length) {
+      var query = new URLSearchParams();
+      query.set('choose_album', album.album);
+      query.set('artist', album.artist || '');
+      if (z) query.set('zone', z.zone_id || z.id);
+      location.assign('/#' + query.toString());
+    } else {
+      showToast((r && r.message) || '未能播放今日一碟');
     }
   });
 }
@@ -754,13 +944,7 @@ document.addEventListener('visibilitychange', function() {
 function render() {
   var z = getZone();
   var zones = (state && state.zones) || [];
-  _dispZoneIds = zones.map(function(x) { return x.zone_id || x.id; });
-  $('hudZones').innerHTML = zones.map(function(x, i) {
-    var zid = x.zone_id || x.id;
-    var act = (z && zid === (z.zone_id || z.id)) ? 'active' : '';
-    var dot = x.state === 'playing' ? '● ' : '';
-    return '<button class="hbtn ' + act + '" onclick="pickZoneIdx(' + i + ')">' + dot + esc(x.name) + '</button>';
-  }).join('');
+  renderDispZonePicker(zones, z);
 
   var out0 = z && z.outputs && z.outputs[0];
   if (out0 && out0.volume !== null && out0.volume !== undefined) {
@@ -780,7 +964,8 @@ function render() {
   else if (!pausedSince) pausedSince = Date.now();
 
   var showClock = forceClock || !np || (!playing && pausedSince && (Date.now() - pausedSince > 25000));
-  $('clockScreen').classList.toggle('open', showClock);
+  document.body.classList.toggle('standby', !!showClock);
+  $('clkAction').textContent = playing ? '返回播放页' : '继续播放 ▶';
   if (np && np.image_key) {
     var imgUrl = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=800');
     if ($('coverMain').dataset.src !== imgUrl) {
@@ -861,9 +1046,6 @@ function render() {
       $('dLyrics').innerHTML =
         '<div class="inst-card">' +
           '<div class="inst-kicker">' + (np.length ? '器乐 · 无词静听' : '在线直播电台') + '</div>' +
-          '<div class="inst-title">' + esc(np.title) + '</div>' +
-          (np.artist ? '<div class="inst-sub">' + esc(np.artist) + '</div>' : '') +
-          (np.album ? '<div class="inst-alb">' + esc(np.album) + '</div>' : '') +
           '<div id="instCueSlot"></div>' +
           upHtml +
         '</div>';
@@ -909,7 +1091,7 @@ function tick() {
   var z = getZone();
   if (!z) return;
   if (!forceClock && z.now_playing && z.state !== 'playing' && pausedSince && (Date.now() - pausedSince > 25000)) {
-    $('clockScreen').classList.add('open');
+    document.body.classList.add('standby');
   }
   var np = z.now_playing;
   if (!np) return;
@@ -984,6 +1166,14 @@ function applyDisplayLang() {
     var t = (nodes[i].textContent || '').trim();
     if (map[t]) nodes[i].textContent = map[t];
   }
+  var zoneToggle = $('dispZoneToggle');
+  var zoneMenu = $('dispZoneMenu');
+  if (zoneToggle) {
+    zoneToggle.setAttribute('aria-label', 'Switch output');
+    zoneToggle.setAttribute('data-tip', 'Switch output');
+    zoneToggle.setAttribute('title', 'Switch output');
+  }
+  if (zoneMenu) zoneMenu.setAttribute('aria-label', 'Choose playback output');
 }
 applyDisplayLang();
 setInterval(tick, 200);

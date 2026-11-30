@@ -2,7 +2,7 @@
 
 # Roon Companion · 离线全能伴侣
 
-**面向 Roon Core 的自托管 Web 遥控器 — 集双语实时滚动歌词、OLED 黑胶副屏与离线本地曲库伴侣于一体。**
+**用手机选择播放音区和专辑版本，让另一块屏幕显示封面、进度和同步歌词。**
 
 [![CI](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/xqdwww/roon-companion/actions/workflows/ci.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
@@ -15,7 +15,7 @@
 
 ---
 
-在任意浏览器中完成 Roon 多音区播控，把闲置旧平板（甚至 **iOS 12.5.8 的老款 iPad Mini 2**）变成床头/桌面的黑胶歌词副屏，并用智能整专电台与中英双语古典检索探索你的本地无损曲库。**核心播控与本地曲库能力 100% 本地离线运行**；在线电台、联网歌词补全、流媒体找碟和 AI 导聆均为完全可选项，可在网页设置中心一键开关。
+Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 ↑↓ 选择要控制的音区；搜索同名专辑时可先选版本，再查看曲目、总时长或收藏。播放和本地曲库浏览可离线使用。
 
 | 主遥控界面（`/`）· 曜石黑 | OLED 黑胶歌词副屏（`/display`） |
 | :---: | :---: |
@@ -29,13 +29,9 @@
 </p>
 </details>
 
-> [!NOTE]
-> **诚征早期实测反馈！** 如果你使用不同的 Roon Core 部署环境（ROCK、macOS、Linux、NAS、Docker）、旧平板或浏览器，非常欢迎试跑并告诉我们真实体验，尤其关注以下三点：
-> 1. **安装与配对是否顺畅**：Python 依赖安装及 Roon 扩展授权流程在你的 Core 上是否顺利？
-> 2. **歌词同步是否准确**：本地内嵌标签、`.lrc` 歌词与双语译文在你的曲库上对轴是否精准？
-> 3. **旧 iPad 与跨浏览器兼容**：在旧版 Safari 或不同设备屏幕上的排版、深浅色切换及断线重连是否稳定？
->
-> 可复现问题请提交至 [**Issues（缺陷报告）**](https://github.com/xqdwww/roon-companion/issues/new/choose)；环境适配经验、功能建议与讨论欢迎发到 [**Discussions（社区讨论）**](https://github.com/xqdwww/roon-companion/discussions)。
+截图使用虚构的曲库、封面、歌词和音区。
+
+[下载正式版并查看更新记录](https://github.com/xqdwww/roon-companion/releases/tag/v1.0.0)
 
 ---
 
@@ -44,9 +40,11 @@
 环境要求：**Python 3.11+**。
 
 ```bash
-git clone https://github.com/xqdwww/roon-companion.git
+git clone --branch v1.0.0 https://github.com/xqdwww/roon-companion.git
 cd roon-companion
-python -m pip install -e .
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
 cp config.example.json config.json
 ```
 
@@ -93,11 +91,11 @@ cp config.example.json config.json
 
 ## 核心特性
 
-- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS + 严格 **ES2018** JavaScript，内置 WebSocket + HTTP 自动轮询降级及手动深浅色切换，在 **iPad Mini 2（iOS 12.5.8 Safari）** 上同样流畅运行。
+- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS + 严格 **ES2018** JavaScript，内置 WebSocket + HTTP 自动轮询降级及手动深浅色切换，兼容目标为 **iPad mini 2 的 iOS 12.5.8 Safari**。
 - **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。独立 `/display` 副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
 - **统一设置中心（`⚙ 设置`）**：4 组运行时配置（**AI 接口**、**网络曲库**、**播放与外观**、**系统状态**）以 `0600` 原子写入 `state_dir/runtime_settings.json`，改完即时热生效；提供一键连通性测试、密钥脱敏、SSRF URL 校验与切换主机防密钥外泄保护。
 - **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。
-- **智能整专电台与 11 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、11 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`）、播前 5 碟预览与锁定重抽，外加 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
+- **智能整专电台与 11 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、11 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`）、播前最多 5 碟预览与锁定重抽，外加 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
 - **每日一碟导赏与听歌品味动向**：每日精选专辑与本地母带规格/演职员取证（`daily_album.py`）、近期听歌趋势与库外同脉络探索（`taste_analyzer.py`）、本周三条线索、路径沙箱隔离的随碟册预览，以及三步馆藏延伸漫游（`companion_features.py`）。
 - **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。
 - **只读 Roon 头像/封面审计工具**：附带 [`tools/roon_image_audit.py`](tools/roon_image_audit.py) 直接通过 Roon Extension API 扫描缺失头像与封面的艺人/作曲家/专辑，以及 [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) 整理规范。

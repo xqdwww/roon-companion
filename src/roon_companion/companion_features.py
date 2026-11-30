@@ -29,6 +29,7 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 from .ai_client import call_ai
+from .bridge import _release_identity, _release_key
 from .config import Config
 from .daily_album import GENRE_ZH
 from .lyrics_db import norm_key
@@ -201,6 +202,94 @@ class CompanionFeaturesEngine:
             if na and a.get("image_key") and na not in m:
                 m[na] = a["image_key"]
         return m
+
+    def _roon_release_for_profile(self, profile: dict[str, Any]) -> dict[str, Any]:
+        """Return only release metadata that can be safely carried to playback.
+
+        Album profiles are keyed by normalized title for radio scoring, while a
+        Roon library may contain several releases with that title.  Never pick
+        the first artwork/version in that case: return shared artist metadata
+        and the choices so the playback endpoint can fail closed with a useful
+        response.
+        """
+        title = str(profile.get("roon_title") or profile.get("album") or "").strip()
+        artist = str(profile.get("artist") or "").strip()
+        fallback = {
+            "artist": artist,
+            "image_key": str(profile.get("image_key") or ""),
+            "release_key": str(profile.get("release_key") or ""),
+        }
+        if not title:
+            return fallback
+
+        rows = [
+            row
+            for row in (getattr(self.bridge, "albums_cache", None) or [])
+            if _norm(row.get("title") or "") == _norm(title)
+        ]
+        artist_norm = _norm(artist)
+        artist_rows = [
+            row
+            for row in rows
+            if artist_norm and _norm(row.get("subtitle") or row.get("artist") or "") == artist_norm
+        ]
+        if artist_rows:
+            rows = artist_rows
+        if not rows:
+            return fallback
+
+        descriptors: dict[str, dict[str, Any]] = {}
+        descriptor_counts: dict[str, int] = {}
+        for row in rows:
+            identity = _release_identity(row)
+            if not identity.get("title"):
+                continue
+            if "release_key" in row:
+                release_key = str(row.get("release_key") or "")
+            else:
+                release_key = _release_key(identity)
+            descriptor = {
+                "title": identity.get("title") or title,
+                "subtitle": identity.get("subtitle") or "",
+                "artist": identity.get("subtitle") or "",
+                "image_key": identity.get("image_key") or "",
+                "year": identity.get("year") or None,
+                "edition": identity.get("edition") or "",
+                "release_key": release_key,
+            }
+            # An empty release key is an explicit indistinguishable-copy
+            # marker.  Keep it as one group rather than regenerating a key.
+            group_key = release_key or json.dumps(
+                {k: descriptor[k] for k in ("title", "subtitle", "image_key", "year", "edition")},
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            descriptor_counts[group_key] = descriptor_counts.get(group_key, 0) + 1
+            descriptors.setdefault(group_key, descriptor)
+        for group_key, count in descriptor_counts.items():
+            if count > 1:
+                descriptors[group_key]["release_key"] = ""
+
+        if not descriptors:
+            return fallback
+        if len(descriptors) == 1:
+            chosen = dict(next(iter(descriptors.values())))
+            return {
+                "artist": chosen["artist"] or artist,
+                "image_key": chosen["image_key"],
+                "release_key": chosen["release_key"],
+            }
+
+        choices = list(descriptors.values())
+        shared_artist = choices[0]["artist"] if all(
+            x["artist"] == choices[0]["artist"] for x in choices
+        ) else ""
+        return {
+            "artist": shared_artist or artist,
+            "image_key": "",
+            "release_key": "",
+            "release_options": choices,
+        }
 
     def _get_optional_guides(self) -> tuple[dict[str, Any], dict[str, Any]]:
         now = time.time()
@@ -1189,20 +1278,26 @@ class CompanionFeaturesEngine:
             tc = int(p.get("track_count") or 8)
             est_min = max(12, min(95, int(round(tc * 4.5))))
             total_min += est_min
-            items.append(
-                {
-                    "key": p["key"],
-                    "album": p.get("roon_title") or "",
-                    "artist": p.get("artist") or "",
-                    "year": p.get("year"),
-                    "zone": p.get("zone") or "",
-                    "genres": list(p.get("genres") or [])[:2],
-                    "track_count": tc,
-                    "est_minutes": est_min,
-                    "image_key": img_map.get(p["key"], ""),
-                    "locked": p["key"] in locked_set,
-                }
-            )
+            release = self._roon_release_for_profile(p)
+            release_image = release.get("image_key") or ""
+            if not release.get("release_options") and not release_image:
+                release_image = img_map.get(p["key"], "")
+            item = {
+                "key": p["key"],
+                "album": p.get("roon_title") or "",
+                "artist": release.get("artist") or p.get("artist") or "",
+                "year": p.get("year"),
+                "zone": p.get("zone") or "",
+                "genres": list(p.get("genres") or [])[:2],
+                "track_count": tc,
+                "est_minutes": est_min,
+                "image_key": release_image,
+                "release_key": release.get("release_key") or "",
+                "locked": p["key"] in locked_set,
+            }
+            if release.get("release_options"):
+                item["release_options"] = release["release_options"]
+            items.append(item)
 
         return {
             "ok": True,

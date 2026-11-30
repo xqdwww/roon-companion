@@ -37,6 +37,8 @@ jobs:
           python -m compileall -q src tests tools
       - name: JavaScript ES2018 syntax gate
         run: |
+          node --test tests/browser-assets.test.cjs
+          node --check src/roon_companion/static/assets.js
           PYTHONPATH=src python - <<'PY'
           import re, subprocess, tempfile
           from pathlib import Path

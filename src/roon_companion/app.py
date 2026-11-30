@@ -28,8 +28,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
+from . import __version__
 from .ai_client import list_ai_presets, reset_ai_circuit, test_ai_connection
-from .bridge import MOOD_SCENES, RoonBridge
+from .bridge import MOOD_SCENES, BrowseAmbiguity, RoonBridge, group_album_search_results
 from .classical_search import classical_index
 from .companion_features import CompanionFeaturesEngine
 from .config import Config, env_locked_settings, load_config
@@ -278,10 +279,12 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         except Exception:
             clients.discard(ws)
 
+    state_features = {"hall_enabled": cfg.hall_enabled, "core_configured": bool(cfg.roon_host)}
+
     def broadcast_state(st: dict) -> None:
         if not main_loop or not clients:
             return
-        payload = {**st, "hall_enabled": cfg.hall_enabled}
+        payload = {**st, **state_features}
         msg = json.dumps({"type": "state", "data": payload}, ensure_ascii=False)
         for ws in list(clients):
             asyncio.run_coroutine_threadsafe(_safe_send(ws, msg), main_loop)
@@ -580,7 +583,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             if ephemeral_dir:
                 shutil.rmtree(ephemeral_dir, ignore_errors=True)
 
-    app = FastAPI(title="Roon Companion", lifespan=lifespan)
+    app = FastAPI(title="Roon Companion", version=__version__, lifespan=lifespan)
 
     @app.middleware("http")
     async def access_guard(request: Request, call_next):
@@ -614,6 +617,10 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/display", include_in_schema=False)
     def display():
         return FileResponse(STATIC / "display.html")
+
+    @app.get("/static/assets.js", include_in_schema=False)
+    def browser_assets():
+        return FileResponse(STATIC / "assets.js", media_type="text/javascript")
 
     @app.get("/static/icon-512.png", include_in_schema=False)
     def pwa_icon():
@@ -660,7 +667,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         await ws.accept()
         clients.add(ws)
         try:
-            init_state = {**player.state(), "hall_enabled": cfg.hall_enabled}
+            init_state = {**player.state(), **state_features}
             await ws.send_text(json.dumps({"type": "state", "data": init_state}, ensure_ascii=False))
             while True:
                 _ = await ws.receive_text()
@@ -729,7 +736,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     # --- Core State, Info & Transport ---
     @app.get("/api/state")
     def api_state():
-        return {**player.state(), "hall_enabled": cfg.hall_enabled}
+        return {**player.state(), **state_features}
 
     @app.get("/api/info")
     def api_info():
@@ -811,7 +818,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         b = await req.json()
         if not hasattr(player, "play_queue_item"):
             return {"ok": False}
-        return {"ok": player.play_queue_item(b.get("zone_id"), int(b["queue_item_id"]))}
+        return {"ok": await asyncio.to_thread(player.play_queue_item, b.get("zone_id"), int(b["queue_item_id"]))}
 
     @app.post("/api/seek")
     async def api_seek(req: Request):
@@ -1192,7 +1199,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             ):
                 seen.add(nt)
                 merged.append(a)
-        return {"composer": composer, "albums": merged}
+        return {"composer": composer, "albums": group_album_search_results(merged, _albums_cache())}
 
     @app.get("/api/library/omni_search")
     def api_lib_omni_search(q: str = "", limit: int = 40):
@@ -1295,7 +1302,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                     )
             alb_hits.sort(key=lambda x: (-x[0], x[1]))
             albums_out.extend(x[2] for x in alb_hits)
-        albums_out = albums_out[:limit]
+        albums_out = group_album_search_results(albums_out, albs_cache)[:limit]
 
         tracks_out = []
         seen_tr = set()
@@ -1336,13 +1343,43 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         }
 
     @app.get("/api/library/album_tracks")
-    def api_album_tracks(album: str, zone_id: str = "", artist: str = ""):
-        tracks = (
-            player.get_album_tracks(zone_id or None, album)
-            if hasattr(player, "get_album_tracks")
-            else []
+    def api_album_tracks(
+        album: str, zone_id: str = "", artist: str = "", image_key: str = "", release_key: str = ""
+    ):
+        started = time.perf_counter()
+        try:
+            if release_key and not getattr(player, "supports_release_versions", False):
+                return JSONResponse(
+                    {"error": "当前播放器无法确认所选版本，请重新搜索", "versions": []},
+                    status_code=409,
+                )
+            if hasattr(player, "get_release_tracks"):
+                if release_key:
+                    tracks = player.get_release_tracks(
+                        zone_id or None, album, artist, image_key, release_key
+                    )
+                else:
+                    tracks = player.get_release_tracks(zone_id or None, album, artist, image_key)
+            elif hasattr(player, "get_album_tracks"):
+                tracks = player.get_album_tracks(zone_id or None, album)
+            else:
+                tracks = []
+        except BrowseAmbiguity as exc:
+            return JSONResponse(
+                {"error": str(exc), "versions": exc.versions},
+                status_code=409,
+            )
+        browsed = time.perf_counter()
+        resolved_artist = artist or next(
+            (str(row.get("album_artist") or "") for row in tracks if row.get("album_artist")),
+            "",
         )
-        return db.enrich_album_tracks(album, tracks, album_artist=artist)
+        result = db.enrich_album_tracks(album, tracks, album_artist=resolved_artist)
+        if resolved_artist:
+            result["album_artist"] = resolved_artist
+        finished = time.perf_counter()
+        timing = f"browse;dur={(browsed - started) * 1000:.1f}, enrich;dur={(finished - browsed) * 1000:.1f}"
+        return JSONResponse(result, headers={"Server-Timing": timing})
 
     @app.get("/api/library/artist_albums")
     def api_artist_albums(artist: str, zone_id: str = ""):
@@ -1356,26 +1393,51 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/library/play_album")
     async def api_play_album(req: Request):
         b = await req.json()
+        identity = {k: value for k, value in (("artist", b.get("album_artist")), ("image_key", b.get("album_image_key"))) if value}
+        release_key = b.get("album_release_key") or ""
         if hasattr(player, "play_album_by_title"):
-            ok, msg = player.play_album_by_title(
-                b.get("zone_id"), b["album"], b.get("action", "Play Now")
+            if release_key and not getattr(player, "supports_release_versions", False):
+                return {
+                    "ok": False,
+                    "message": "当前播放器无法确认所选版本，请重新搜索",
+                }
+            if release_key:
+                identity["release_key"] = release_key
+            ok, msg = await asyncio.to_thread(
+                player.play_album_by_title,
+                b.get("zone_id"), b["album"], b.get("action", "Play Now"), **identity
             )
-            return {"ok": ok, "message": msg}
+            result = {"ok": ok, "message": msg}
+            if getattr(msg, "versions", None):
+                result["versions"] = msg.versions
+            return result
+        if release_key or identity or b.get("action", "Play Now") != "Play Now":
+            return {"ok": False, "message": "当前播放器无法确认所选版本或队列动作"}
         ok = bool(player.play_album(b["album"], b.get("zone_id") or ""))
         return {"ok": ok, "message": "OK" if ok else "播放失败"}
 
     @app.post("/api/library/play_track")
     async def api_play_track(req: Request):
         b = await req.json()
+        identity = {k: value for k, value in (("artist", b.get("album_artist")), ("image_key", b.get("album_image_key"))) if value}
+        release_key = b.get("album_release_key") or ""
         if not hasattr(player, "play_track_in_album"):
             return {"ok": False, "message": "Roon 未连接"}
-        ok, msg = player.play_track_in_album(
+        if release_key and not getattr(player, "supports_release_versions", False):
+            return {"ok": False, "message": "当前播放器无法确认所选版本，请重新搜索"}
+        if release_key:
+            identity["release_key"] = release_key
+        ok, msg = await asyncio.to_thread(
+            player.play_track_in_album,
             b.get("zone_id"),
             b.get("album", ""),
             b.get("track") or b.get("title", ""),
-            b.get("action", "Play Now"),
+            b.get("action", "Play Now"), **identity,
         )
-        return {"ok": ok, "message": msg}
+        result = {"ok": ok, "message": msg}
+        if getattr(msg, "versions", None):
+            result["versions"] = msg.versions
+        return result
 
     @app.post("/api/library/play_work")
     async def api_play_work(req: Request):
@@ -1437,7 +1499,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         }
         pub["system"] = {
             "roon_connected": bool(getattr(player, "connected", False)),
-            "roon_core": f"{cfg.roon_host}:{cfg.roon_port}" if cfg.roon_host else "自动发现 / 未配置",
+            "roon_core": f"{cfg.roon_host}:{cfg.roon_port}" if cfg.roon_host else "尚未配置 Roon Core",
             "bind": f"{cfg.bind}:{cfg.port}",
             "auth_mode": auth_mode,
             "music_root_mounted": bool(cfg.music_root and cfg.music_root.is_dir()),
@@ -1453,7 +1515,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     def api_get_settings():
         return _build_settings_response()
 
-    @app.api_route("/api/settings", methods=["PATCH", "POST"])
+    @app.patch("/api/settings")
+    @app.post("/api/settings")
     async def api_update_settings(req: Request):
         try:
             body = await req.json()
@@ -1737,35 +1800,107 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     async def api_radio_play_preview(req: Request):
         b = await req.json()
         zid = b.get("zone_id")
-        albums = [str(x) for x in (b.get("albums") or []) if x][:5]
+        requested = []
+        for raw in (b.get("albums") or [])[:5]:
+            if isinstance(raw, dict):
+                title = str(raw.get("album") or raw.get("title") or "").strip()
+                if not title:
+                    continue
+                requested.append(
+                    {
+                        "album": title,
+                        "artist": str(raw.get("artist") or raw.get("album_artist") or "").strip(),
+                        "image_key": str(raw.get("image_key") or raw.get("album_image_key") or "").strip(),
+                        "release_key": str(raw.get("release_key") or raw.get("album_release_key") or "").strip(),
+                    }
+                )
+            else:
+                title = str(raw or "").strip()
+                if title:
+                    # Keep the original string payload contract intact.
+                    requested.append({"album": title, "legacy": True})
         action = str(b.get("action") or "Queue")
         if action not in ("Play Now", "Queue", "Add Next"):
             action = "Queue"
-        if not albums:
+        if not requested:
             return JSONResponse({"ok": False, "error": "预览列表为空"}, status_code=400)
         loop = asyncio.get_running_loop()
 
         def _run():
-            played = []
-            for idx, alb in enumerate(albums):
+            played: list[str] = []
+            played_items: list[dict] = []
+            failures: list[dict] = []
+            for idx, item in enumerate(requested):
+                alb = item["album"]
                 act = action if idx == 0 else "Queue"
-                if hasattr(player, "play_album_by_title"):
-                    ok, _ = player.play_album_by_title(zid, alb, act)
-                else:
-                    ok = bool(player.play_album(alb, zid or ""))
+                msg = "播放失败"
+                versions = []
+                try:
+                    if hasattr(player, "play_album_by_title"):
+                        identity = {}
+                        if not item.get("legacy"):
+                            if item.get("artist"):
+                                identity["artist"] = item["artist"]
+                            if item.get("image_key"):
+                                identity["image_key"] = item["image_key"]
+                            if item.get("release_key"):
+                                if not getattr(player, "supports_release_versions", False):
+                                    raise BrowseAmbiguity("当前播放器无法确认所选版本，请重新搜索")
+                                identity["release_key"] = item["release_key"]
+                        result = player.play_album_by_title(zid, alb, act, **identity)
+                        if isinstance(result, tuple):
+                            raw_msg = result[1] or ""
+                            versions = list(getattr(raw_msg, "versions", []) or [])
+                            ok, msg = bool(result[0]), str(raw_msg)
+                        else:
+                            ok, msg = bool(result), "OK" if result else "播放失败"
+                    elif item.get("legacy") and act == "Play Now":
+                        ok = bool(player.play_album(alb, zid or ""))
+                        msg = "OK" if ok else "播放失败"
+                    else:
+                        ok = False
+                        msg = "当前播放器无法保留预览的队列动作或专辑版本"
+                except BrowseAmbiguity as exc:
+                    ok, msg, versions = False, str(exc), list(exc.versions or [])
+                except Exception as exc:
+                    ok, msg = False, str(exc) or "播放失败"
                 if ok:
                     played.append(alb)
+                    played_items.append(dict(item))
+                else:
+                    failure = {"album": alb, "message": msg or "播放失败"}
+                    if item.get("artist"):
+                        failure["artist"] = item["artist"]
+                    if versions:
+                        failure["versions"] = versions
+                    elif getattr(msg, "versions", None):
+                        failure["versions"] = list(msg.versions)
+                    failures.append(failure)
+            total = len(requested)
+            if not failures:
+                message = f"已将 {len(played)} 张预览唱片加入 Roon"
+            elif played:
+                failed_names = "、".join(x["album"] for x in failures[:3])
+                suffix = f"；未加入：{failed_names}" if failed_names else ""
+                message = f"已将 {len(played)}/{total} 张预览唱片加入 Roon{suffix}"
+            else:
+                detail = failures[0].get("message") if failures else "播放失败"
+                message = f"没有成功加入预览唱片：{detail}"
             return {
                 "ok": bool(played),
                 "queued_count": len(played),
                 "albums": played,
-                "message": f"已将 {len(played)} 张预览唱片加入 Roon",
+                "items": played_items,
+                "requested_count": total,
+                "failures": failures,
+                "message": message,
             }
 
         return await loop.run_in_executor(None, _run)
 
     # --- One-URL iOS Shortcuts / Siri Endpoints ---
-    @app.api_route("/api/quick/status", methods=["GET", "POST"])
+    @app.get("/api/quick/status")
+    @app.post("/api/quick/status")
     def quick_status(zone: str = ""):
         st = player.state()
         zones = st.get("zones") or []
@@ -1786,21 +1921,24 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             "sleep_remaining_sec": (z.get("sleep_timer") or {}).get("remaining_sec"),
         }
 
-    @app.api_route("/api/quick/dj", methods=["GET", "POST"])
+    @app.get("/api/quick/dj")
+    @app.post("/api/quick/dj")
     def quick_dj(q: str = "", zone: str = ""):
         if not hasattr(player, "natural_dj"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.natural_dj(zone or None, q)
         return {"ok": ok, "message": msg}
 
-    @app.api_route("/api/quick/random", methods=["GET", "POST"])
+    @app.get("/api/quick/random")
+    @app.post("/api/quick/random")
     def quick_random(zone: str = ""):
         if not hasattr(player, "start_album_radio"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.start_album_radio(zone or None, ["ALL"], label="全库漫游 · 整专随机")
         return {"ok": ok, "message": msg}
 
-    @app.api_route("/api/quick/vol/{val}", methods=["GET", "POST"])
+    @app.get("/api/quick/vol/{val}")
+    @app.post("/api/quick/vol/{val}")
     def quick_vol(val: str, zone: str = ""):
         if not hasattr(player, "resolve_zone_id"):
             return {"ok": False}
@@ -1819,14 +1957,16 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         except Exception:
             return JSONResponse({"ok": False, "error": "Invalid volume"}, status_code=400)
 
-    @app.api_route("/api/quick/mood/{scene_id}", methods=["GET", "POST"])
+    @app.get("/api/quick/mood/{scene_id}")
+    @app.post("/api/quick/mood/{scene_id}")
     def quick_mood(scene_id: str, zone: str = "", mode: str = "album"):
         if not hasattr(player, "play_mood"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.play_mood(zone or None, scene_id, mode=mode)
         return {"ok": ok, "message": msg}
 
-    @app.api_route("/api/quick/sleep/{minutes}", methods=["GET", "POST"])
+    @app.get("/api/quick/sleep/{minutes}")
+    @app.post("/api/quick/sleep/{minutes}")
     def quick_sleep(minutes: str, zone: str = ""):
         if not hasattr(player, "set_sleep_timer"):
             return {"ok": False}
@@ -1837,7 +1977,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         ok = player.set_sleep_timer(zone or None, "cancel" if m <= 0 else "countdown", m)
         return {"ok": ok, "message": "已取消睡眠定时" if m <= 0 else f"已设 {m} 分钟后渐弱关机"}
 
-    @app.api_route("/api/quick/{cmd}", methods=["GET", "POST"])
+    @app.get("/api/quick/{cmd}")
+    @app.post("/api/quick/{cmd}")
     def quick_cmd(cmd: str, zone: str = ""):
         if cmd in ("playpause", "play", "pause", "next", "previous", "prev", "stop"):
             act = "previous" if cmd == "prev" else cmd

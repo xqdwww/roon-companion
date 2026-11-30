@@ -9,6 +9,7 @@ licenses:
 
 - **FastAPI** — MIT License
 - **Uvicorn** — BSD-3-Clause License
+- **wsproto** — MIT License
 - **roonapi** — Apache-2.0 License
 - **Mutagen** — GNU General Public License v2.0 or later
 - **Requests** — Apache-2.0 License
