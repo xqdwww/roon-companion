@@ -24,6 +24,9 @@ from collections import Counter
 import requests
 from mutagen import File as MFile
 
+from .bridge import BrowseAmbiguity, _cached_release_row
+from .recording import match_display_track
+
 AUDIO_EXTS = {".flac", ".m4a", ".mp3", ".dsf", ".wav", ".alac"}
 
 WIKI_HEADERS = {"User-Agent": "RoonCompanionEditorial/2.0 (personal offline music library)"}
@@ -843,28 +846,48 @@ class DailyAlbumCurator:
         res["theme_name"] = theme_name
         res["is_today"] = is_today
         res["issue_no"] = max(1, len(self.history))
-        if not res.get("image_key") and self.bridge.albums_cache:
-            title = _norm(res.get("album") or res.get("display_album"))
-            artist = _norm(res.get("artist") or "")
-            matches = [
-                row for row in self.bridge.albums_cache
-                if _norm(row.get("title") or "") == title
-                and (not artist or _norm(row.get("subtitle") or "") == artist)
-            ]
-            if len(matches) == 1:
-                res["image_key"] = matches[0].get("image_key")
-                res["album"] = matches[0]["title"]
+        album = res.get("album") or res.get("display_album") or ""
+        image = res.get("image_key") or ""
+        album_artist = res.get("album_artist") or ""
+        release_key = res.get("release_key") or ""
+        matches = [
+            row for row in self.bridge.albums_cache
+            if _norm(row.get("title")) == _norm(album)
+            and (not image or row.get("image_key") == image)
+            and (not album_artist or _norm(row.get("subtitle")) == _norm(album_artist))
+        ]
+        if release_key:
+            matches = [row for row in matches if _cached_release_row(row)["release_key"] == release_key]
+        if len(matches) > 1 and res.get("artist"):
+            matches = [row for row in matches if _norm(row.get("subtitle")) == _norm(res["artist"])]
+        native = []
+        if len(matches) == 1:
+            selected = _cached_release_row(matches[0])
+            album, album_artist = selected["title"], selected["subtitle"]
+            image, release_key = selected["image_key"], selected["release_key"]
+            if (note.get("tracks") or note.get("highlights")) and hasattr(self.bridge, "get_release_tracks"):
+                try:
+                    native = self.bridge.get_release_tracks(None, album, album_artist, image, release_key)
+                except BrowseAmbiguity:
+                    pass
+        res.update(album=album, album_artist=album_artist, image_key=image, release_key=release_key)
         if res.get("image_key"):
             res["cover_url"] = f"/api/cover/{urllib.parse.quote(res['image_key'])}?size=600"
         elif res.get("cover_path"):
             res["cover_url"] = f"/api/daily_album/cover/{urllib.parse.quote(res['key'])}"
         else:
             res["cover_url"] = ""
-        # Favorites are live user state, so enrich copies outside the editorial cache.
-        res["tracks"] = self.db.attach_tracks_meta(
-            [dict(track, album=res.get("album", "")) for track in note.get("tracks", [])],
-            album_artist=res.get("artist", ""),
-        )
+        for field in ("tracks", "highlights"):
+            tracks = []
+            for track in note.get(field, []):
+                hit = match_display_track(track.get("title"), native)
+                tracks.append({
+                    **track, "album": album, "album_artist": album_artist, "image_key": image,
+                    "release_key": release_key, "play_track": hit["title"] if hit else "",
+                    "track_variant": hit.get("track_variant", "") if hit else "",
+                    "playable": bool(hit), "unplayable_reason": "" if hit else "Roon track could not be uniquely identified",
+                })
+            res[field] = self.db.attach_tracks_meta(tracks, album_artist=album_artist)
         # Strip raw filesystem path from client JSON
         res.pop("cover_path", None)
         return res

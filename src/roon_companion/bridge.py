@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -14,13 +15,19 @@ import stat
 import threading
 import time
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Callable, Optional
+
+from roonapi import RoonApi
+from roonapi.roonapisocket import RoonApiWebSocket
 
 from . import __version__
 from .config import Config
 from .lyrics_db import T2S, norm_key
+from .recording import match_display_track
 
 APP_INFO = {
     "extension_id": "org.rooncompanion.local",
@@ -184,7 +191,8 @@ def select_browse_item(items, title, *, artist="", image_key="", track=False, pa
 
     matches = [item for item in items if name(item) == query]
     if not matches and track:
-        matches = [item for item in items if re.sub(r"^\d+[-.]\s*", "", name(item)) == query]
+        hit = match_display_track(title, items)
+        return hit
     if not matches and partial:
         matches = [item for item in items if query in name(item)]
     if artist:
@@ -270,6 +278,15 @@ def _select_release_item(items, title: str, *, artist="", image_key="", release_
     return None
 
 
+def _confirmed(reply) -> bool:
+    return bool(reply) and (not isinstance(reply, str) or reply == "MOO/1 COMPLETE Success")
+
+
+def _track_variant(item: dict) -> str:
+    identity = [nfc(item.get(field)).strip() for field in ("title", "subtitle", "image_key")]
+    return "tv_" + hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
+
 def _cached_release_row(item: dict) -> dict:
     """Keep the stable release identity needed by offline callers.
 
@@ -312,6 +329,38 @@ def group_album_search_results(results, library):
     return output
 
 
+class CompanionRoonSocket(RoonApiWebSocket):
+    def on_message(self, socket, message=None):
+        frame = socket if message is None else message
+        if isinstance(frame, str):
+            frame = frame.encode("utf-8")
+        if isinstance(frame, bytes) and frame:
+            super().on_message(socket, frame)
+
+
+class CompanionRoonApi(RoonApi):
+    def _server_setup(self, host, port):
+        self._host, self._port = host, port
+        self.__dict__.setdefault("_state_callbacks", [])
+        self._zones, self._outputs = {}, {}
+        address = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        self._roonsocket = CompanionRoonSocket(f"ws://{address}:{port}/api")
+        self._roonsocket.register_connected_callback(self._socket_connected)
+        self._roonsocket.register_registered_calback(self._server_registered)
+        self._roonsocket.register_volume_controls_callback(self._on_volume_control_request)
+        self._roonsocket.start()
+
+
+@dataclass
+class PlaybackSession:
+    recording: tuple
+    sampled_at: float
+    playing: bool
+    seconds: float = 0
+    play_id: int | None = None
+    saved_seconds: int = 0
+
+
 class RoonBridge:
     """Thread-safe Roon API bridge with owner-only token storage and rich offline features."""
 
@@ -349,10 +398,14 @@ class RoonBridge:
         # Live runtime state
         self.queues: dict[str, list[dict]] = {}
         self._subscribed_queue_zones: set[str] = set()
+        self._queue_socket = None
         self.lyrics_cache: dict[tuple[str, str, str], dict] = {}
         self._live_seek: dict[str, tuple[str, float, float]] = {}
         self._last_indexed_count = getattr(db, "indexed_count", 0) if db else 0
-        self.active_track_start: dict[str, list] = {}
+        self._playback_sessions: dict[str, PlaybackSession] = {}
+        self._state_sequence = count(time.time_ns() // 1000)
+        self.default_zone = config.default_zone
+        self.global_max_volume = config.max_volume
 
         # Sleep timer, offline Album Radio, alarms, and auto-continue state
         self.sleep_timers: dict[str, dict] = {}
@@ -434,11 +487,9 @@ class RoonBridge:
         if not self.config.roon_host:
             return
         try:
-            from roonapi import RoonApi
-
             token = self._read_token_secure()
             host, port = self._resolve_core_endpoint()
-            api = RoonApi(APP_INFO, token, host, port, blocking_init=True)
+            api = CompanionRoonApi(APP_INFO, token, host, port, blocking_init=True)
             with self.lock:
                 if self._closed:
                     api.stop()
@@ -496,7 +547,13 @@ class RoonBridge:
     def _subscribe_queues(self) -> None:
         if not self.api or not hasattr(self.api, "register_queue_callback"):
             return
-        for zid in list((self.api.zones or {}).keys()):
+        socket = getattr(self.api, "_roonsocket", None)
+        if socket is not self._queue_socket:
+            self._queue_socket = socket
+            self._subscribed_queue_zones.clear()
+        active_zones = set(self.api.zones or {})
+        self._subscribed_queue_zones.intersection_update(active_zones)
+        for zid in active_zones:
             if zid in self._subscribed_queue_zones:
                 continue
             try:
@@ -557,7 +614,7 @@ class RoonBridge:
                     if z.get("seek_position") is not None:
                         new_pos = float(z["seek_position"])
                         if prev and prev[0] == sig and prev[1] > 12.0 and new_pos < 5.0:
-                            self.active_track_start[zid] = [sig.rsplit("|", 1)[0], now_ts, False]
+                            self._restart_history_track(zid)
                             lk = (nfc(tl.get("line1")), nfc(tl.get("line2")), nfc(tl.get("line3")))
                             c_lyr = self.lyrics_cache.get(lk)
                             if c_lyr and not c_lyr.get("lines") and not c_lyr.get("loading"):
@@ -577,11 +634,11 @@ class RoonBridge:
                     ):
                         new_pos = float(np_seek)
                         if prev[1] > 12.0 and new_pos < 5.0:
-                            self.active_track_start[zid] = [sig.rsplit("|", 1)[0], now_ts, False]
+                            self._restart_history_track(zid)
                         self._live_seek[zid] = (sig, new_pos, now_ts)
                     elif z.get("state") != "playing" and z.get("seek_position") is not None:
                         self._live_seek[zid] = (sig, float(z["seek_position"]), now_ts)
-        self._check_playback_hooks()
+        self._check_playback_hooks(from_callback=True)
         self._emit_state()
 
     def _emit_state(self) -> None:
@@ -674,38 +731,69 @@ class RoonBridge:
                 self.composers_cache = new_composers
                 self.genre_albums_cache.clear()
                 self.composer_albums_cache.clear()
+                if self.smart_radio and self.smart_radio.needs_profile_refresh:
+                    threading.Thread(target=self.smart_radio.refresh_outdated_profiles, daemon=True).start()
             except Exception as exc:
                 print(f"[RoonBridge] refresh_library_cache error: {exc}", flush=True)
 
+    def _transport_available(self) -> bool:
+        socket = getattr(self.api, "_roonsocket", None)
+        return self.api is not None and not getattr(socket, "failed_state", False)
+
+    def _find_zone(self, hint: str) -> Optional[str]:
+        zones = self.api.zones or {}
+        if not isinstance(hint, str):
+            return None
+        if hint in zones:
+            return hint
+        name = nfc(hint).strip().casefold()
+        outputs = getattr(self.api, "outputs", None)
+        matches = [
+            zid for zid, zone in zones.items()
+            if nfc(zone.get("display_name")).strip().casefold() == name
+            or ((outputs is None or hint in outputs)
+                and any(out.get("output_id") == hint for out in zone.get("outputs") or []))
+        ]
+        return matches[0] if len(matches) == 1 else None
+
     def resolve_zone_id(self, zone_hint: Optional[str] = None) -> Optional[str]:
-        if not self.api or not self.api.zones:
+        if not self._transport_available() or not self.api.zones:
             return None
         if zone_hint:
-            if zone_hint in self.api.zones:
-                return zone_hint
-            hint_l = zone_hint.lower()
-            for zid, z in self.api.zones.items():
-                if (z.get("display_name") or "").lower() == hint_l:
-                    return zid
-            for zid, z in self.api.zones.items():
-                if hint_l in (z.get("display_name") or "").lower():
-                    return zid
-        for zid, z in self.api.zones.items():
-            if z.get("state") == "playing":
-                return zid
-        pref = (self.config.default_zone or "").strip().lower()
-        if pref:
-            for zid, z in self.api.zones.items():
-                if pref in (z.get("display_name") or "").lower() or zid == self.config.default_zone:
-                    return zid
-        return next(iter(self.api.zones.keys()))
+            return self._find_zone(zone_hint)
+        if self.default_zone and (preferred := self._find_zone(self.default_zone)):
+            return preferred
+        return next(
+            (zid for zid, z in self.api.zones.items() if z.get("state") == "playing"),
+            next(iter(self.api.zones)),
+        )
+
+    def resolve_output(self, hint: Optional[str] = None) -> Optional[dict]:
+        if not self._transport_available():
+            return None
+        outputs = getattr(self.api, "outputs", None)
+        if isinstance(hint, str):
+            if outputs is not None and hint in outputs:
+                return outputs[hint]
+            if outputs is None:
+                for zone in (self.api.zones or {}).values():
+                    for output in zone.get("outputs") or []:
+                        if output.get("output_id") == hint:
+                            return output
+        zid = self.resolve_zone_id(hint)
+        output = next(iter(self.api.zones[zid].get("outputs") or []), None) if zid else None
+        if not output:
+            return None
+        return outputs.get(output.get("output_id")) if outputs is not None else output
 
     def state(self) -> dict:
         """Return unified state compatible with both minimal clients and the full Companion UI."""
         with self.lock:
             api = self.api
-            if api is None:
+            seq = next(self._state_sequence)
+            if not self._transport_available():
                 return {
+                    "state_seq": seq,
                     "connected": False,
                     "message": self.error,
                     "core": None,
@@ -725,6 +813,7 @@ class RoonBridge:
                 album = nfc(tl.get("line3"))
                 outs = []
                 for o in z.get("outputs") or []:
+                    o = (getattr(api, "outputs", None) or {}).get(o.get("output_id"), o)
                     v = o.get("volume") or {}
                     oname = nfc(o.get("display_name"))
                     oid = o.get("output_id", "")
@@ -738,7 +827,7 @@ class RoonBridge:
                             "max": v.get("max", 100),
                             "step": v.get("step", 1),
                             "is_muted": bool(v.get("is_muted", False)),
-                            "max_guard": self.max_vol_guard.get(oname, self.config.max_volume),
+                            "max_guard": self.effective_volume_max(o),
                         }
                     )
                 st = self.sleep_timers.get(zid)
@@ -789,7 +878,7 @@ class RoonBridge:
                             "_ts": time.time(),
                         }
                         threading.Thread(
-                            target=self._fetch_lyrics_bg, args=(lk,), daemon=True
+                            target=self._fetch_lyrics_bg, args=(lk, self.lyrics_cache[lk]), daemon=True
                         ).start()
                         lyr = self.lyrics_cache[lk]
 
@@ -836,6 +925,7 @@ class RoonBridge:
                             "length": np.get("length") or 0,
                             "seek_position": round(live_pos, 2),
                             "image_key": np.get("image_key") or "",
+                            "queue_item_id": np.get("queue_item_id"),
                         }
                         if title
                         else None,
@@ -846,19 +936,16 @@ class RoonBridge:
                         "album_radio": radio_info,
                     }
                 )
-            pref = (self.config.default_zone or "").strip().lower()
-            zones_out.sort(
-                key=lambda x: (
-                    0 if (pref and (pref in x["name"].lower() or x["id"] == self.config.default_zone)) else 1,
-                    x["name"],
-                )
-            )
+            preferred = self._find_zone(self.default_zone) if self.default_zone else None
+            zones_out.sort(key=lambda z: (z["id"] != preferred, z["name"]))
             return {
                 "connected": True,
+                "state_seq": seq,
                 "message": "",
                 "core": f"{self.host}:{self.port}" if self.host else None,
                 "server_time": time.time(),
                 "zones": zones_out,
+                "default_zone_id": self.resolve_zone_id(),
                 "max_vol_guard": self.max_vol_guard,
                 "auto_radio_enabled": self.auto_radio_enabled,
                 "indexed_tracks": getattr(self.db, "indexed_count", 0) if self.db else 0,
@@ -868,7 +955,7 @@ class RoonBridge:
     def get_full_state(self) -> dict:
         return self.state()
 
-    def _fetch_lyrics_bg(self, lk: tuple[str, str, str]) -> None:
+    def _fetch_lyrics_bg(self, lk: tuple[str, str, str], pending: dict) -> None:
         title, artist, album = lk
         try:
             res = self.db.find_lyrics(title, artist, album) if self.db else {"synced": False, "lines": [], "source": None}
@@ -876,19 +963,24 @@ class RoonBridge:
             res = {"synced": False, "lines": [], "source": None}
         res["loading"] = False
         res["_ts"] = time.time()
-        self.lyrics_cache[lk] = res
+        with self.lock:
+            if self.lyrics_cache.get(lk) is not pending:
+                return
+            self.lyrics_cache[lk] = res
+        self._emit_state()
+
+    def publish_lyrics(self, track, doc):
+        with self.lock:
+            key = self.db._lyrics_cache_key(*track)
+            for cached in list(self.lyrics_cache):
+                if self.db._lyrics_cache_key(*cached) == key:
+                    self.lyrics_cache[cached] = {**doc, "_ts": time.time(), "loading": False}
         self._emit_state()
 
     # --- Transport & Volume ---
     def control(self, zone_id: str, action: str) -> bool:
-        with self.lock:
-            if self.api is None:
-                return False
-            zid = zone_id if zone_id in (self.api.zones or {}) else self.resolve_zone_id(zone_id)
-            if not zid or zid not in (self.api.zones or {}):
-                return False
-            self.api.playback_control(zid, action)
-            return True
+        zid = self.resolve_zone_id(zone_id)
+        return bool(zid and self.api and _confirmed(self.api.playback_control(zid, action)))
 
     def playback(self, zone_id: str, control: str) -> bool:
         return self.control(zone_id, control)
@@ -931,79 +1023,73 @@ class RoonBridge:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
             return False
-        self.api.seek(zid, int(max(0, seconds)), method="absolute")
-        return True
+        return _confirmed(self.api.seek(zid, int(max(0, seconds)), method="absolute"))
 
     def set_shuffle(self, zone_id: str, enabled: bool) -> bool:
         zid = self.resolve_zone_id(zone_id)
         if zid and self.api:
-            self.api.shuffle(zid, enabled)
-            return True
+            return _confirmed(self.api.shuffle(zid, enabled))
         return False
 
     def set_repeat(self, zone_id: str, mode: str) -> bool:
         zid = self.resolve_zone_id(zone_id)
         if zid and self.api:
-            self.api.repeat(zid, mode)
-            return True
+            return _confirmed(self.api.repeat(zid, mode))
         return False
 
-    def volume(self, output_id: str, percent: int) -> bool:
-        with self.lock:
-            if self.api is None or output_id not in (self.api.outputs or {}):
-                return False
-            if percent > self.config.max_volume:
-                return False
-            return self.api.set_volume_percent(output_id, percent) is not None
-
-    def set_volume(
-        self,
-        output_id: str,
-        value: float,
-        method: str = "absolute",
-        ignore_guard: bool = False,
-    ) -> Optional[float]:
-        if not self.api:
+    def effective_volume_max(self, output: dict) -> Optional[float]:
+        volume = output.get("volume") or {}
+        if volume.get("value") is None or volume.get("type") == "fixed":
             return None
-        out = (self.api.outputs or {}).get(output_id)
-        if not out:
-            zid = self.resolve_zone_id(output_id)
-            if zid and (self.api.zones or {}).get(zid, {}).get("outputs"):
-                out = self.api.zones[zid]["outputs"][0]
-                output_id = out["output_id"]
-            else:
-                return None
+        lower, upper = float(volume.get("min", 0)), float(volume.get("max", 100))
+        cap = min(self.global_max_volume, self.config.max_volume,
+                  self.max_vol_guard.get(nfc(output.get("display_name")), 100))
+        if volume.get("type") == "db":
+            return lower + (upper - lower) * cap / 100
+        return max(lower, min(upper, cap))
+
+    def volume(self, output_id: str, percent: int) -> bool:
+        out = self.resolve_output(output_id)
+        if out is None or not 0 <= percent <= min(self.config.max_volume, self.global_max_volume):
+            return False
         vol = out.get("volume") or {}
-        cur = float(vol.get("value", 0))
-        oname = nfc(out.get("display_name"))
-        vmin = float(vol.get("min", 0))
-        vmax = float(vol.get("max", 100))
-        guard = (
-            float(self.max_vol_guard.get(oname, self.config.max_volume))
-            if not ignore_guard
-            else vmax
-        )
-        eff_max = min(vmax, guard)
-        target = cur + float(value) if method == "relative" else float(value)
-        target = max(vmin, min(eff_max, round(target)))
-        self.api.change_volume_raw(output_id, target, method="absolute")
-        return target
+        lower, upper = float(vol.get("min", 0)), float(vol.get("max", 100))
+        return self._write_output_volume(out, lower + (upper - lower) * percent / 100) is not None
+
+    def _write_output_volume(self, output: dict, value: float) -> Optional[float]:
+        limit = self.effective_volume_max(output)
+        if limit is None or not math.isfinite(value):
+            return None
+        vol = output["volume"]
+        lower = float(vol.get("min", 0))
+        step = float(vol.get("step") or 1)
+        target = max(lower, min(limit, value))
+        if step > 0:
+            units = min(round((target - lower) / step), math.floor((limit - lower) / step + 1e-8))
+            target = min(limit, lower + units * step)
+        reply = self.api.change_volume_raw(output["output_id"], target, method="absolute")
+        return target if _confirmed(reply) else None
+
+    def set_volume(self, output_id: str, value: float, method: str = "absolute") -> Optional[float]:
+        out = self.resolve_output(output_id)
+        if out is None or method not in {"relative", "relative_step", "absolute"}:
+            return None
+        current = (out.get("volume") or {}).get("value")
+        if current is None:
+            return None
+        if method == "relative_step":
+            value *= float(out["volume"].get("step") or 1)
+        target = float(current) + value if method != "absolute" else value
+        return self._write_output_volume(out, target)
 
     def set_mute(self, output_id: str, mute: Optional[bool] = None) -> bool:
-        if not self.api:
+        out = self.resolve_output(output_id)
+        if out is None:
             return False
-        out = (self.api.outputs or {}).get(output_id)
-        if not out:
-            zid = self.resolve_zone_id(output_id)
-            if zid and (self.api.zones or {}).get(zid, {}).get("outputs"):
-                out = self.api.zones[zid]["outputs"][0]
-                output_id = out["output_id"]
-            else:
-                return False
+        output_id = out["output_id"]
         if mute is None:
             mute = not bool((out.get("volume") or {}).get("is_muted", False))
-        self.api.mute(output_id, mute)
-        return True
+        return _confirmed(self.api.mute(output_id, mute))
 
     def set_max_vol_guard(self, output_name: str, limit: int) -> dict[str, int]:
         limit = max(10, min(100, int(limit)))
@@ -1033,8 +1119,7 @@ class RoonBridge:
         )
         if not tz or tz == fz:
             return False
-        self.api.transfer_zone(fz, tz)
-        return True
+        return _confirmed(self.api.transfer_zone(fz, tz))
 
     def image_url(self, image_key: str, width: int = 480, height: int = 480) -> Optional[str]:
         with self.lock:
@@ -1049,7 +1134,8 @@ class RoonBridge:
     # --- Browse & Play ---
     def _browse_navigate_and_act(
         self, zid: str, path: list[str], action: str = "Play Now", hierarchy: str = "browse",
-        artist: str = "", image_key: str = "", release_key: str = ""
+        artist: str = "", image_key: str = "", release_key: str = "", *,
+        track_variant: str = "", validate_only: bool = False,
     ) -> tuple[bool, str]:
         with self._browse_lock:
             self.api.browse_browse({"hierarchy": hierarchy, "pop_all": True, "zone_or_output_id": zid})
@@ -1066,6 +1152,8 @@ class RoonBridge:
                             release_key=release_key,
                         )
                     else:
+                        if track_variant and hierarchy == "albums" and idx > 0:
+                            items = [item for item in items if _track_variant(item) == track_variant]
                         hit = select_browse_item(
                             items, el, track=hierarchy == "albums" and idx > 0,
                             partial=hierarchy != "albums",
@@ -1095,10 +1183,23 @@ class RoonBridge:
 
             if not act_item:
                 return False, f"未找到播放动作：{action}"
-            self.api.browse_browse(
+            if validate_only:
+                return True, "OK"
+            reply = self.api.browse_browse(
                 {"hierarchy": hierarchy, "item_key": act_item["item_key"], "zone_or_output_id": zid}
             )
+            if not _confirmed(reply):
+                return False, "Roon did not confirm the playback action"
             return True, "OK"
+
+    def hall_release(self, title, artist, zone):
+        if not self.resolve_zone_id(zone) or not self.albums_cache:
+            return None
+        try:
+            row = _select_release_item(self.albums_cache, title, artist=artist)
+        except BrowseAmbiguity:
+            return None
+        return _cached_release_row(row) if row else None
 
     def play_album(self, album_id: str, zone_id: str, *, artist: str = "", image_key: str = "",
         release_key: str = "") -> bool:
@@ -1106,7 +1207,7 @@ class RoonBridge:
         with self.lock:
             if self.api is None:
                 return False
-            zid = zone_id if zone_id in (self.api.zones or {}) else self.resolve_zone_id(zone_id)
+            zid = self.resolve_zone_id(zone_id)
             if not zid or zid not in (self.api.zones or {}):
                 return False
         if release_key or artist or image_key or any(
@@ -1145,6 +1246,46 @@ class RoonBridge:
             self.album_radio.pop(zid, None)
         return ok, message
 
+    def validate_radio_preview(self, zone, items, mode):
+        zid = self.resolve_zone_id(zone)
+        if not zid:
+            return [{"album": item["album"], "message": "zone_unavailable"} for item in items]
+        failures = []
+        for index, item in enumerate(items):
+            action = "Queue" if mode == "Play Now" and index else mode
+            ok, message = self._browse_navigate_and_act(
+                zid, [item["album"]], action, "albums", item.get("artist", ""),
+                item.get("image_key", ""), item.get("release_key", ""), validate_only=True,
+            )
+            if not ok:
+                failures.append({"album": item["album"], "message": str(message),
+                                 "versions": getattr(message, "versions", [])})
+        return failures
+
+    def resume_bookmark(self, zone, bookmark):
+        zid = self.resolve_zone_id(zone)
+        album, title = bookmark.get("album"), bookmark.get("title")
+        if not zid or not album or not title:
+            return False, "The bookmarked recording or room is unavailable"
+        identity = self.history_release(album, bookmark.get("image_key"))
+        ok, message = self.play_track_in_album(
+            zid, album, title, artist=identity.get("album_artist", ""),
+            image_key=bookmark.get("image_key") or "", release_key=identity.get("release_key", ""),
+        )
+        if not ok or not bookmark.get("position_sec"):
+            return ok, message
+        for _ in range(12):
+            current = self.api.zones.get(zid, {})
+            track = current.get("now_playing") or {}
+            lines = track.get("three_line") or {}
+            if (current.get("state") == "playing" and norm_key(lines.get("line3")) == norm_key(album)
+                    and match_display_track(title, [{"title": lines.get("line1")}])
+                    and (not bookmark.get("image_key") or bookmark["image_key"] == track.get("image_key"))):
+                seconds = min(bookmark["position_sec"], int(track.get("length") or bookmark["position_sec"]))
+                return self.seek(zid, seconds), "Bookmark resumed"
+            time.sleep(0.25)
+        return False, "Roon did not confirm the bookmarked recording"
+
     def get_album_tracks(
         self, zone_id: str, album_title: str, artist: str = "", image_key: str = "", release_key: str = ""
     ) -> list[dict]:
@@ -1182,6 +1323,8 @@ class RoonBridge:
                 {
                     "title": nfc(x.get("title")),
                     "subtitle": nfc(x.get("subtitle")),
+                    "play_track": nfc(x.get("title")),
+                    "track_variant": _track_variant(x),
                     "album_artist": album_artist,
                 }
                 for x in items
@@ -1193,7 +1336,7 @@ class RoonBridge:
 
     def play_track_in_album(
         self, zone_id: str, album_title: str, track_title: str, action: str = "Play Now",
-        *, artist: str = "", image_key: str = "", release_key: str = ""
+        *, artist: str = "", image_key: str = "", release_key: str = "", track_variant: str = ""
     ) -> tuple[bool, str]:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
@@ -1206,6 +1349,7 @@ class RoonBridge:
             artist=artist,
             image_key=image_key,
             release_key=release_key,
+            track_variant=track_variant,
         )
 
     def play_work_tracks(
@@ -1941,45 +2085,121 @@ class RoonBridge:
         s = re.sub(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】|（[^）]*）", "", s)
         return re.sub(r"[\W_]+", "", s)
 
-    def _check_playback_hooks(self) -> None:
-        if not self.api or not self.api.zones:
+    def history_release(self, album, image_key):
+        matches = [
+            item for item in self.albums_cache
+            if nfc(item.get("title")).strip().casefold() == nfc(album).strip().casefold()
+            and (not image_key or item.get("image_key") == image_key)
+        ]
+        if len(matches) != 1:
+            return {}
+        row = _cached_release_row(matches[0])
+        return {"album_artist": row["subtitle"], "release_key": row["release_key"],
+                "image_key": image_key or row["image_key"]}
+
+    def decorate_play_history(self, row):
+        out = dict(row)
+        release = self.history_release(row.get("album"), row.get("image_key"))
+        radio = bool(out.get("is_radio") or (not out.get("duration") and not release))
+        playable = bool(out.get("album") and out.get("title") and not radio)
+        out.update(
+            image_key=out.get("image_key") or release.get("image_key", ""),
+            album_artist=(out.get("album_artist") or release.get("album_artist", "")) if not radio else "",
+            release_key=(out.get("release_key") or release.get("release_key", "")) if not radio else "",
+            play_track=(out.get("play_track") or out.get("title", "")) if playable else "",
+            is_radio=radio, playable=playable,
+            unplayable_reason="" if playable else "A local Roon recording is not available",
+        )
+        return out
+
+    def _restart_history_track(self, zid):
+        with self.lock:
+            session = self._playback_sessions.get(zid)
+            if session:
+                self._flush_play_duration(zid, session, remove=True)
+
+    def _flush_play_duration(self, zid, session, *, remove=False):
+        if session.play_id and int(session.seconds) != session.saved_seconds:
+            self.db.update_play_duration(session.play_id, int(session.seconds))
+            session.saved_seconds = int(session.seconds)
+        if remove:
+            self._playback_sessions.pop(zid, None)
+
+    def _track_play_time(self, zid: str, zone: dict, recording: tuple, native: dict) -> None:
+        if not self.db:
+            return
+        with self.lock:
+            now = time.monotonic()
+            session = self._playback_sessions.get(zid)
+            playing = zone.get("state") == "playing"
+            if session and session.playing:
+                session.seconds += now - session.sampled_at
+            if session and (session.recording != recording or zone.get("state") == "stopped"):
+                self._flush_play_duration(zid, session, remove=True)
+                session = None
+            if not recording[0] or zone.get("state") == "stopped":
+                return
+            if session is None:
+                self._playback_sessions[zid] = PlaybackSession(recording, now, playing)
+                return
+            session.sampled_at, session.playing = now, playing
+            if session.play_id:
+                if not playing or session.seconds - session.saved_seconds >= 10:
+                    self._flush_play_duration(zid, session)
+                return
+            if session.seconds < 35:
+                return
+            title, artist, album, image = recording
+            length = native.get("length") or 0
+            release = self.history_release(album, image)
+            radio = bool(native.get("is_radio") or (not length and not release))
+            session.saved_seconds = int(session.seconds)
+            session.play_id = self.db.record_play(
+                nfc(zone.get("display_name")), title, artist, album, length,
+                image or release.get("image_key", ""),
+                album_artist=release.get("album_artist", "") if not radio else "",
+                release_key=release.get("release_key", "") if not radio else "",
+                play_track=title if not radio else "", is_radio=radio, listened_sec=session.saved_seconds,
+            )
+
+    def _clamp_output(self, oid, limit):
+        try:
+            self.set_volume(oid, limit)
+        except (OSError, ValueError):
+            pass
+
+    def _check_playback_hooks(self, *, from_callback=False) -> None:
+        if not self._transport_available() or not self.api.zones:
+            with self.lock:
+                for zid, session in list(self._playback_sessions.items()):
+                    self._flush_play_duration(zid, session, remove=True)
             return
         now = time.time()
-        for zid, z in list(self.api.zones.items()):
+        zones = dict(self.api.zones)
+        with self.lock:
+            for zid in self._playback_sessions.keys() - zones.keys():
+                self._flush_play_duration(zid, self._playback_sessions[zid], remove=True)
+        for zid, z in zones.items():
             np = z.get("now_playing") or {}
             tl = np.get("three_line") or {}
-            title = nfc(tl.get("line1"))
-            artist = nfc(tl.get("line2"))
-            album = nfc(tl.get("line3"))
+            title, artist, album = (nfc(tl.get(f"line{i}")) for i in range(1, 4))
             sig = f"{title}|{artist}"
 
-            for o in z.get("outputs") or []:
-                oid = o.get("output_id")
-                oname = nfc(o.get("display_name"))
-                cur_v = (o.get("volume") or {}).get("value")
-                guard = self.max_vol_guard.get(oname)
-                if oid and guard is not None and cur_v is not None and float(cur_v) > float(guard):
-                    if now - self._vol_clamp_last_ts.get(oid, 0) > 1.0:
-                        self._vol_clamp_last_ts[oid] = now
-                        try:
-                            self.api.change_volume_raw(oid, float(guard), method="absolute")
-                        except Exception:
-                            pass
+            for output in z.get("outputs") or []:
+                oid = output.get("output_id")
+                o = self.resolve_output(oid) if oid else None
+                if not o:
+                    continue
+                current = (o.get("volume") or {}).get("value")
+                limit = self.effective_volume_max(o)
+                if limit is not None and float(current) > limit and now - self._vol_clamp_last_ts.get(oid, 0) > 1:
+                    self._vol_clamp_last_ts[oid] = now
+                    if from_callback:
+                        threading.Thread(target=self._clamp_output, args=(oid, limit), daemon=True).start()
+                    else:
+                        self._clamp_output(oid, limit)
 
-            if z.get("state") == "playing" and title and self.db:
-                prev = self.active_track_start.get(zid)
-                if not prev or prev[0] != sig:
-                    self.active_track_start[zid] = [sig, now, False]
-                elif not prev[2] and (now - prev[1]) >= 35:
-                    prev[2] = True
-                    self.db.record_play(
-                        nfc(z.get("display_name")),
-                        title,
-                        artist,
-                        album,
-                        np.get("length") or 0,
-                        np.get("image_key") or "",
-                    )
+            self._track_play_time(zid, z, (title, artist, album, np.get("image_key")), np)
 
             if self.playlist_random_start and z.get("state") == "playing" and title:
                 self._check_playlist_random_start(
@@ -2151,7 +2371,7 @@ class RoonBridge:
     def _scheduler_loop(self) -> None:
         while not self._stop_ev.is_set():
             now = time.time()
-            if self.api and self.connected:
+            if self._transport_available() and self.connected:
                 self._check_playback_hooks()
                 for zid, st in list(self.sleep_timers.items()):
                     if st["mode"] != "countdown":
@@ -2164,23 +2384,24 @@ class RoonBridge:
                         self.sleep_timers.pop(zid, None)
                         try:
                             self.api.playback_control(zid, "pause")
-                            if out0 and st.get("orig_vol") is not None:
+                            if out0 and st.get("orig_vol") is not None and out0["output_id"] == st.get("orig_output_id"):
                                 time.sleep(1.2)
-                                self.api.change_volume_raw(
-                                    out0["output_id"], st["orig_vol"], method="absolute"
-                                )
+                                self.set_volume(st["orig_output_id"], st["orig_vol"])
                         except Exception:
                             pass
                         self._emit_state()
                     elif rem <= st.get("fade_sec", 25) and out0 and out0.get("volume"):
                         if st.get("orig_vol") is None:
                             st["orig_vol"] = float(out0["volume"].get("value", 30))
+                            st["orig_output_id"] = out0["output_id"]
+                        if out0["output_id"] != st.get("orig_output_id"):
+                            continue
                         st["fading"] = True
                         ratio = max(0.0, rem / float(st.get("fade_sec", 25)))
                         vmin = float(out0["volume"].get("min", 0))
                         new_v = round(vmin + (st["orig_vol"] - vmin) * ratio)
                         try:
-                            self.api.change_volume_raw(out0["output_id"], new_v, method="absolute")
+                            self.set_volume(out0["output_id"], new_v)
                         except Exception:
                             pass
 

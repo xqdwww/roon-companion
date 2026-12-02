@@ -12,9 +12,13 @@ import html
 import json
 import os
 import re
+import stat
+import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
@@ -25,6 +29,86 @@ from .config import Config
 
 _ALLOWED_GENRES = frozenset({"Classical", "Jazz"})
 _AUDIO_EXTS = frozenset({".flac", ".m4a", ".mp3", ".dsf", ".wav", ".alac", ".aac", ".aiff", ".ogg"})
+_ZH_DIGITS = "零一二三四五六七八九"
+_AVAILABILITY_TTL_SECONDS = 30.0
+
+
+def _zh_number(value: int) -> str:
+    """Render the small ordinals used by programme titles as written Chinese numerals."""
+    number = max(0, int(value))
+    if number < 10:
+        return _ZH_DIGITS[number]
+    if number < 20:
+        return "十" if number == 10 else "十" + _ZH_DIGITS[number - 10]
+    if number < 100:
+        tens, ones = divmod(number, 10)
+        return _ZH_DIGITS[tens] + "十" + (_ZH_DIGITS[ones] if ones else "")
+    if number < 1000:
+        hundreds, rest = divmod(number, 100)
+        if not rest:
+            return _ZH_DIGITS[hundreds] + "百"
+        if rest < 10:
+            return _ZH_DIGITS[hundreds] + "百零" + _ZH_DIGITS[rest]
+        return _ZH_DIGITS[hundreds] + "百" + _zh_number(rest)
+    return str(number)
+
+
+def _roman_number(value: str) -> int | None:
+    values = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+    total = 0
+    previous = 0
+    for char in reversed(str(value or "").lower()):
+        current = values.get(char)
+        if current is None:
+            return None
+        if current < previous:
+            total -= current
+        else:
+            total += current
+            previous = current
+    return total or None
+
+
+def _normalize_chinese_act(title: str) -> str:
+    """Normalize act labels (``Act 2``/``Act II``/``第2幕``) for Chinese readers.
+
+    This intentionally only rewrites an explicit act marker.  Catalogue titles
+    such as ``Op. 27`` or ``No. 2`` are not guessed to be acts.
+    """
+    text = str(title or "")
+
+    def replace_chinese(match: re.Match[str]) -> str:
+        number = int(match.group(1))
+        return f"第{_zh_number(number)}幕"
+
+    text = re.sub(r"第\s*(\d{1,3})\s*幕", replace_chinese, text)
+
+    def replace_entracte(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        if not raw:
+            return "幕间奏曲"
+        number = int(raw) if raw.isdigit() else _roman_number(raw)
+        return match.group(0) if number is None else f"第{_zh_number(number)}幕间奏曲"
+
+    text = re.sub(
+        r"\bentr['’]?acte?\b(?:\s*(?:no\.?\s*)?(\d{1,3}|[ivxlc]+))?",
+        replace_entracte,
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    def replace_act(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        number = int(raw) if raw.isdigit() else _roman_number(raw)
+        return match.group(0) if number is None else f"第{_zh_number(number)}幕"
+
+    text = re.sub(
+        r"\b(?:acte?|act)\s*(?:no\.?\s*)?(\d{1,3}|[ivxlc]+)\b",
+        replace_act,
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", text).strip()
 
 
 @dataclass(frozen=True)
@@ -34,7 +118,7 @@ class _Track:
 
     def as_public_dict(self) -> dict[str, object]:
         return {
-            "title": self.title,
+            "title": _normalize_chinese_act(self.title),
             "duration_seconds": self.duration_seconds,
         }
 
@@ -82,6 +166,11 @@ class _SwapUnitRequest(BaseModel):
     current_ids: list[StrictStr] = Field(default_factory=list, max_length=30)
     replace_id: StrictStr = Field(min_length=1)
     genre: str = Field(default="all", max_length=40)
+
+
+class _GuideRequest(BaseModel):
+    album_id: StrictStr = Field(min_length=1)
+    question: str = Field(default="", max_length=300)
 
 
 def _non_empty_text(value: object) -> bool:
@@ -195,6 +284,270 @@ def _load_catalogue(catalogue_path: Path) -> tuple[_Album, ...]:
     return _parse_catalogue(payload)
 
 
+def _local_guide(album: _Album, question: str = "") -> dict[str, object]:
+    """Return a deterministic guide that remains useful without an AI provider."""
+    tracks = [_normalize_chinese_act(track.title) for track in album.tracks if track.title]
+    opening = tracks[0] if tracks else "开头的主题"
+    if album.genre == "Jazz":
+        body = (
+            f"《{album.title}》由 {album.artist} 演绎，是一张爵士整作。"
+            f"先跟住节奏声部，再留意主奏从《{opening}》开始如何把旋律交给其他乐手回应。"
+        )
+    else:
+        body = (
+            f"《{album.title}》由 {album.artist} 演绎，是一部古典馆藏作品。"
+            f"先记住《{opening}》的主题和音色；主题再次出现时，比较速度、力度与句尾的呼吸。"
+        )
+    if len(tracks) > 1:
+        body += f" 全辑共 {len(tracks)} 首，建议按原顺序完整听完。"
+    if question.strip():
+        body += f" 针对你的问题「{question.strip()}」，可优先从上述主题的层次与音色变化入耳。"
+    return {
+        "album_id": album.album_id,
+        "title": album.title,
+        "artist": album.artist,
+        "guide": body,
+        "model": "本地导聆",
+        "source": "local",
+        "ai_used": False,
+    }
+
+
+class _HallUserState:
+    """Small optional state store; disk replacement succeeds before memory changes."""
+
+    _MAX_PLANS = 30
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = Path(path) if path is not None else None
+        self._lock = threading.RLock()
+        self._state = self._load()
+
+    @staticmethod
+    def _default() -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "preferences": {"theme": "dark"},
+            "saved_plans": [],
+        }
+
+    def _load(self) -> dict[str, object]:
+        base = self._default()
+        if self.path is None or not self.path.is_file():
+            return base
+        try:
+            info = os.lstat(self.path)
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                return base
+            raw = self.path.read_bytes()
+            if len(raw) > 4 * 1024 * 1024:
+                return base
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return base
+        if not isinstance(data, dict):
+            return base
+        if isinstance(data.get("preferences"), dict):
+            theme = data["preferences"].get("theme")
+            if theme in {"dark", "light"}:
+                base["preferences"] = {"theme": theme}
+        plans = data.get("saved_plans")
+        if isinstance(plans, list):
+            base["saved_plans"] = plans[: self._MAX_PLANS]
+        return base
+
+    def _clone_locked(self) -> dict[str, object]:
+        return json.loads(json.dumps(self._state, ensure_ascii=False))
+
+    def _save_locked(self, candidate: Mapping[str, object]) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            info = os.lstat(self.path)
+        except FileNotFoundError:
+            info = None
+        if info is not None and (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)):
+            raise OSError("Hall state path must be a regular file")
+
+        payload = json.dumps(candidate, ensure_ascii=False, indent=2).encode("utf-8")
+        fd, temp_name = tempfile.mkstemp(
+            prefix=".hall-user-state-", suffix=".tmp", dir=str(self.path.parent)
+        )
+        temp_path: Path | None = Path(temp_name)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, self.path)
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+
+    def snapshot(self) -> dict[str, object]:
+        with self._lock:
+            return self._clone_locked()
+
+    def update_preferences(self, preferences: Mapping[str, object]) -> dict[str, object]:
+        with self._lock:
+            candidate = self._clone_locked()
+            current = candidate["preferences"]
+            if not isinstance(current, dict):
+                current = {"theme": "dark"}
+                candidate["preferences"] = current
+            theme = preferences.get("theme")
+            if theme in {"dark", "light"}:
+                current["theme"] = theme
+            self._save_locked(candidate)
+            self._state = candidate
+            return {"preferences": dict(current)}
+
+    def save_plan(self, plan: Mapping[str, object]) -> dict[str, object]:
+        with self._lock:
+            candidate = self._clone_locked()
+            plans = candidate.get("saved_plans")
+            if not isinstance(plans, list):
+                plans = []
+            clean = json.loads(json.dumps(dict(plan), ensure_ascii=False))
+            plan_id = str(clean.get("id") or "")
+            plans = [item for item in plans if not isinstance(item, dict) or item.get("id") != plan_id]
+            plans.insert(0, clean)
+            candidate["saved_plans"] = plans[: self._MAX_PLANS]
+            self._save_locked(candidate)
+            self._state = candidate
+            return {"plan": clean, "saved_plans": list(candidate["saved_plans"])}
+
+    def delete_plan(self, plan_id: str) -> dict[str, object]:
+        with self._lock:
+            candidate = self._clone_locked()
+            plans = candidate.get("saved_plans")
+            if not isinstance(plans, list):
+                plans = []
+            candidate["saved_plans"] = [
+                item for item in plans if not isinstance(item, dict) or item.get("id") != plan_id
+            ]
+            self._save_locked(candidate)
+            self._state = candidate
+            return {"saved_plans": list(candidate["saved_plans"])}
+
+
+def _normalise_match(value: object) -> str:
+    return re.sub(r"[^\w\u3400-\u9fff]+", "", str(value or "").casefold())
+
+
+class _AvailabilityCache:
+    """Short-lived read-only availability confirmations shared by Hall actions."""
+
+    def __init__(
+        self,
+        play_album: Callable[[str, str], bool],
+        checker: Callable[..., object] | None = None,
+    ) -> None:
+        self._play_album = play_album
+        self._checker = checker
+        self._lock = threading.RLock()
+        self._items: dict[tuple[str, str], tuple[float, bool | None, str]] = {}
+
+    @staticmethod
+    def _result(value: object) -> tuple[bool | None, str]:
+        if isinstance(value, Mapping):
+            raw = value.get("available", value.get("ok"))
+            if raw is None:
+                return None, str(value.get("message") or value.get("reason") or "")
+            return bool(raw), str(value.get("message") or value.get("reason") or "")
+        if isinstance(value, tuple) and value:
+            reason = str(value[1]) if len(value) > 1 else ""
+            return bool(value[0]), reason
+        if value is None:
+            return None, ""
+        return bool(value), ""
+
+    def _call_checker(self, album: _Album, zone_id: str) -> tuple[bool | None, str]:
+        if self._checker is not None:
+            for args in ((album, zone_id), (album.album_id, zone_id), (album.album_id,), (album,)):
+                try:
+                    return self._result(self._checker(*args))
+                except TypeError:
+                    continue
+                except Exception:
+                    return False, "无法确认馆藏可用性"
+
+        player = getattr(self._play_album, "__self__", None)
+        if player is None:
+            return None, ""
+
+        for name in ("confirm_album_available", "check_album_available", "is_album_available"):
+            method = getattr(player, name, None)
+            if callable(method):
+                for args in ((album.album_id, zone_id), (album.album_id,), (album, zone_id), (album,)):
+                    try:
+                        return self._result(method(*args))
+                    except TypeError:
+                        continue
+                    except Exception:
+                        return False, "无法确认馆藏可用性"
+
+        tracks_method = getattr(player, "get_release_tracks", None)
+        if callable(tracks_method):
+            for args in (
+                (zone_id, album.title, album.artist),
+                (zone_id, album.title),
+                (album.title, album.artist),
+            ):
+                try:
+                    tracks = tracks_method(*args)
+                    return bool(tracks), "" if tracks else "Roon 中没有确认到这张专辑"
+                except TypeError:
+                    continue
+                except Exception:
+                    return False, "无法确认馆藏可用性"
+
+        rows = getattr(player, "albums_cache", None)
+        if isinstance(rows, list):
+            title = _normalise_match(album.title)
+            artist = _normalise_match(album.artist)
+            for row in rows:
+                if not isinstance(row, Mapping) or _normalise_match(row.get("title")) != title:
+                    continue
+                row_artist = _normalise_match(row.get("subtitle") or row.get("artist"))
+                if artist and row_artist and artist != row_artist:
+                    continue
+                return True, ""
+            return False, "Roon 中没有确认到这张专辑"
+        return None, ""
+
+    def check(self, album: _Album, zone_id: str) -> tuple[bool | None, str, bool]:
+        key = (album.album_id, str(zone_id or "").strip())
+        now = time.monotonic()
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is not None and now - hit[0] < _AVAILABILITY_TTL_SECONDS:
+                return hit[1], hit[2], True
+        available, reason = self._call_checker(album, key[1])
+        with self._lock:
+            self._items[key] = (time.monotonic(), available, reason)
+        return available, reason, False
+
+    def record_playback(self, album_id: str, zone_id: str, ok: bool) -> None:
+        with self._lock:
+            self._items[(album_id, str(zone_id or "").strip())] = (
+                time.monotonic(),
+                bool(ok),
+                "" if ok else "播放未确认成功",
+            )
+
+    def cached_count(self) -> int:
+        now = time.monotonic()
+        with self._lock:
+            return sum(1 for stamp, _ok, _reason in self._items.values() if now - stamp < _AVAILABILITY_TTL_SECONDS)
+
+
 def scan_catalogue_dir(music_dir: Path, output_path: Path, default_genre: str = "Classical") -> dict:
     """Scan local audio directories with mutagen and write a validated Concert Hall catalogue.json."""
     from mutagen import File as MutagenFile
@@ -294,6 +647,44 @@ def _format_mmss(total_seconds: int) -> str:
     mins = max(0, int(total_seconds)) // 60
     secs = max(0, int(total_seconds)) % 60
     return f"{mins}:{secs:02d}"
+
+
+def _build_guide(
+    album: _Album,
+    question: str = "",
+    config: Config | None = None,
+    settings_mgr: object | None = None,
+) -> dict[str, object]:
+    """Try the configured AI once, then return a deterministic local guide."""
+    if is_ai_enabled(config, settings_mgr):
+        tracks = "、".join(_normalize_chinese_act(track.title) for track in album.tracks[:8])
+        prompt = (
+            "你是一位克制、专业的家庭音乐厅导聆。严格基于给出的馆藏信息，"
+            "用不超过三句中文介绍聆听抓手；不编造录音、年代或乐手细节。"
+            f"\n专辑：{album.title}\n艺术家：{album.artist}\n类型：{album.genre}\n"
+            f"曲目：{tracks or '未知'}\n用户问题：{question.strip() or '无'}"
+        )
+        try:
+            text, source = call_openai_compat(
+                config,
+                prompt,
+                max_tokens=220,
+                timeout=10,
+                settings_mgr=settings_mgr,
+            )
+        except Exception:
+            text, source = "", "local"
+        if text and source == "ai":
+            return {
+                "album_id": album.album_id,
+                "title": album.title,
+                "artist": album.artist,
+                "guide": text,
+                "model": "AI 导聆",
+                "source": "ai",
+                "ai_used": True,
+            }
+    return _local_guide(album, question)
 
 
 def _build_compare_summary(
@@ -482,6 +873,7 @@ def _render_index() -> str:
         --muted: #9aa8a8;
         --accent: #d8b26a;
         --accent-soft: rgba(216, 178, 106, 0.14);
+        --hall-bottom-clearance: 5.5rem;
         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
       }}
       body.theme-light {{
@@ -499,7 +891,7 @@ def _render_index() -> str:
       body {{
         margin: 0 auto;
         max-width: 68rem;
-        padding: 1.4rem 1.25rem 3.5rem;
+        padding: 1.4rem 1.25rem calc(var(--hall-bottom-clearance) + env(safe-area-inset-bottom, 0px));
         background: var(--bg);
         background-image: var(--bg-grad);
         color: var(--text);
@@ -507,8 +899,12 @@ def _render_index() -> str:
       }}
       body.embedded {{
         max-width: 100%;
-        padding: 0.9rem 1rem 2rem;
+        padding: 0.9rem 1rem var(--hall-bottom-clearance);
         background-image: none;
+      }}
+      @supports not (padding: max(0px)) {{
+        body {{ padding-bottom: 5.5rem; }}
+        body.embedded {{ padding-bottom: 5.5rem; }}
       }}
       body.embedded .back-link {{ display: none; }}
       header {{
@@ -577,6 +973,7 @@ def _render_index() -> str:
         font-size: 0.88rem;
       }}
       .unit-actions {{ display: flex; gap: 0.35rem; flex-shrink: 0; }}
+      .guide-panel {{ border-top: 1px solid var(--border); margin-top: 0.8rem; padding-top: 0.8rem; }}
       ul#albums {{
         list-style: none;
         padding: 0;
@@ -621,6 +1018,16 @@ def _render_index() -> str:
         font-size: 0.86rem;
       }}
       #status {{ min-height: 1.3em; margin: 0 0 0.85rem; }}
+      @supports not (gap: 1px) {{
+        .toolbar {{ margin-left: -0.3rem; }}
+        .toolbar > * {{ margin: 0 0.3rem 0.3rem 0.3rem; }}
+        .toolbar > * + * {{ margin-left: 0.6rem; }}
+        .card-actions > * + *, .unit-actions > * + * {{ margin-left: 0.35rem; }}
+        .plan-grid > *, .compare-grid > * {{ margin: 0.425rem; }}
+      }}
+      @supports (-webkit-touch-callout: none) {{
+        body.embedded {{ padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }}
+      }}
     </style>
   </head>
   <body>
@@ -668,6 +1075,14 @@ def _render_index() -> str:
     </section>
 
     <p id="status" class="muted" role="status" aria-live="polite">正在读取馆藏…</p>
+    <section id="guide-panel" class="panel hidden" aria-label="本地与 AI 导聆">
+      <div class="toolbar">
+        <h3 id="guide-title">导聆</h3>
+        <span class="spacer"></span>
+        <button type="button" id="close-guide">关闭</button>
+      </div>
+      <p id="guide-copy" class="muted"></p>
+    </section>
     <button type="button" id="reset-filter" hidden>清除筛选</button>
     <ul id="albums" aria-label="馆藏专辑"></ul>
 
@@ -682,6 +1097,9 @@ def _render_index() -> str:
         var comparePanel = document.querySelector("#compare-panel");
         var compareCols = document.querySelector("#compare-cols");
         var compareVerdict = document.querySelector("#compare-verdict");
+        var guidePanel = document.querySelector("#guide-panel");
+        var guideTitle = document.querySelector("#guide-title");
+        var guideCopy = document.querySelector("#guide-copy");
         var curatePanel = document.querySelector("#curate-panel");
         var curatePlans = document.querySelector("#curate-plans");
         var curateNote = document.querySelector("#curate-note");
@@ -691,6 +1109,10 @@ def _render_index() -> str:
         var activeGenre = "all";
         var selectedCompare = [];
         var lastDualPlans = [];
+        var availabilityById = {{}};
+        var hallActive = true;
+        var statusTimer = null;
+        var statusRequestPending = false;
 
         var params = new URLSearchParams(window.location.search || "");
         if (params.get("embed") === "1") {{
@@ -707,8 +1129,14 @@ def _render_index() -> str:
           applyTheme("light");
         }}
         window.addEventListener("message", function (ev) {{
-          if (ev && ev.data && ev.data.type === "rc-theme") {{
+          if (!ev || ev.origin !== window.location.origin) return;
+          if (ev.data && ev.data.type === "rc-theme") {{
             applyTheme(ev.data.theme);
+          }}
+          if (ev.data && ev.data.type === "companion-hall-active") {{
+            hallActive = Boolean(ev.data.active);
+            updateStatusPolling();
+            if (hallActive && !document.hidden) pollHallStatus();
           }}
         }});
 
@@ -728,10 +1156,88 @@ def _render_index() -> str:
           return headers;
         }}
 
+        function canPollHallStatus() {{
+          return !document.hidden && hallActive;
+        }}
+
+        function pollHallStatus() {{
+          if (!canPollHallStatus() || statusRequestPending) return;
+          statusRequestPending = true;
+          fetch("./api/status", {{
+            headers: authenticatedHeaders({{ "Accept": "application/json" }})
+          }})
+            .then(function (response) {{
+              if (!response.ok) throw new Error("hall status failed");
+              return response.json();
+            }})
+            .catch(function () {{ return null; }})
+            .then(function () {{ statusRequestPending = false; }});
+        }}
+
+        function stopStatusPolling() {{
+          if (statusTimer !== null) {{
+            window.clearInterval(statusTimer);
+            statusTimer = null;
+          }}
+        }}
+
+        function updateStatusPolling() {{
+          if (!canPollHallStatus()) {{
+            stopStatusPolling();
+            return;
+          }}
+          if (statusTimer === null) {{
+            statusTimer = window.setInterval(pollHallStatus, 2500);
+          }}
+        }}
+
+        document.addEventListener("visibilitychange", function () {{
+          updateStatusPolling();
+          if (canPollHallStatus()) pollHallStatus();
+        }});
+
         function clearNode(node) {{
           while (node.firstChild) {{
             node.removeChild(node.firstChild);
           }}
+        }}
+
+        var zhDigits = "零一二三四五六七八九";
+        function zhNumber(value) {{
+          var n = Math.max(0, parseInt(value, 10) || 0);
+          if (n < 10) return zhDigits.charAt(n);
+          if (n < 20) return n === 10 ? "十" : "十" + zhDigits.charAt(n - 10);
+          if (n < 100) return zhDigits.charAt(Math.floor(n / 10)) + "十" + (n % 10 ? zhDigits.charAt(n % 10) : "");
+          return String(n);
+        }}
+        function romanNumber(value) {{
+          var table = {{ i: 1, v: 5, x: 10, l: 50, c: 100 }};
+          var total = 0;
+          var previous = 0;
+          var chars = String(value || "").toLowerCase().split("").reverse();
+          for (var i = 0; i < chars.length; i += 1) {{
+            var current = table[chars[i]];
+            if (!current) return null;
+            total += current < previous ? -current : current;
+            previous = Math.max(previous, current);
+          }}
+          return total || null;
+        }}
+        function normalizeActTitle(value) {{
+          // Examples: Act I -> 第一幕; Act II -> 第二幕.
+          var text = String(value || "");
+          text = text.replace(/第\\s*(\\d{{1,3}})\\s*幕/g, function (_all, number) {{
+            return "第" + zhNumber(number) + "幕";
+          }});
+          text = text.replace(/\\bentr['’]?acte?\\b(?:\\s*(?:no\\.?\\s*)?(\\d{{1,3}}|[ivxlc]+))?/gi, function (_all, raw) {{
+            if (!raw) return "幕间奏曲";
+            var number = /^\\d+$/.test(raw) ? parseInt(raw, 10) : romanNumber(raw);
+            return number ? "第" + zhNumber(number) + "幕间奏曲" : _all;
+          }});
+          return text.replace(/\\b(?:acte?|act)\\s*(?:no\\.?\\s*)?(\\d{{1,3}}|[ivxlc]+)\\b/gi, function (_all, raw) {{
+            var number = /^\\d+$/.test(raw) ? parseInt(raw, 10) : romanNumber(raw);
+            return number ? "第" + zhNumber(number) + "幕" : _all;
+          }});
         }}
 
         function updateCompareButton() {{
@@ -773,9 +1279,11 @@ def _render_index() -> str:
               }});
             }})
             .then(function () {{
+              availabilityById[albumId] = true;
               status.textContent = "已请求播放。";
             }})
             .catch(function () {{
+              availabilityById[albumId] = false;
               status.textContent = "播放未启动，请检查音区与 Roon 连接。";
             }})
             .then(function () {{
@@ -783,6 +1291,48 @@ def _render_index() -> str:
                 button.disabled = false;
               }}
             }});
+        }}
+
+        function requestGuide(albumId) {{
+          guidePanel.classList.remove("hidden");
+          guideTitle.textContent = "正在整理导聆…";
+          guideCopy.textContent = "";
+          fetch("./api/ai/guide", {{
+            method: "POST",
+            headers: authenticatedHeaders({{ "Content-Type": "application/json" }}),
+            body: JSON.stringify({{ album_id: albumId }})
+          }})
+            .then(function (response) {{
+              if (!response.ok) throw new Error("guide failed");
+              return response.json();
+            }})
+            .then(function (data) {{
+              guideTitle.textContent = (data && data.title) || "导聆";
+              guideCopy.textContent = (data && data.guide) || "暂无导聆。";
+            }})
+            .catch(function () {{
+              guideTitle.textContent = "导聆暂不可用";
+              guideCopy.textContent = "请稍后重试。";
+            }});
+        }}
+
+        function loadAvailability() {{
+          if (!allAlbums || !allAlbums.length) return;
+          var ids = allAlbums.map(function (album) {{ return encodeURIComponent(album.id); }}).join(",");
+          fetch("./api/availability?album_ids=" + ids, {{
+            headers: authenticatedHeaders({{ "Accept": "application/json" }})
+          }})
+            .then(function (response) {{
+              if (!response.ok) throw new Error("availability failed");
+              return response.json();
+            }})
+            .then(function (data) {{
+              ((data && data.albums) || []).forEach(function (item) {{
+                if (item && item.id) availabilityById[item.id] = item.available;
+              }});
+              renderFiltered();
+            }})
+            .catch(function () {{ /* Availability is an enhancement; playback remains authoritative. */ }});
         }}
 
         function renderAlbums(albums) {{
@@ -812,12 +1362,19 @@ def _render_index() -> str:
             artist.textContent = album.artist + " · " + album.genre + (album.year ? " · " + album.year : "");
             heading.appendChild(title);
             heading.appendChild(artist);
+            var availability = availabilityById[album.id];
+            if (availability === false) {{
+              var unavailable = document.createElement("span");
+              unavailable.className = "muted";
+              unavailable.textContent = "Roon 中暂未确认";
+              heading.appendChild(unavailable);
+            }}
             top.appendChild(heading);
 
             var tracks = document.createElement("ul");
             album.tracks.forEach(function (track) {{
               var trackItem = document.createElement("li");
-              trackItem.textContent = track.title + " (" + track.duration_seconds + "s)";
+              trackItem.textContent = normalizeActTitle(track.title) + " (" + track.duration_seconds + "s)";
               tracks.appendChild(trackItem);
             }});
             top.appendChild(tracks);
@@ -836,6 +1393,14 @@ def _render_index() -> str:
               requestPlayback(album.id, button);
             }});
             actions.appendChild(button);
+
+            var guideBtn = document.createElement("button");
+            guideBtn.type = "button";
+            guideBtn.textContent = "导聆";
+            guideBtn.addEventListener("click", function () {{
+              requestGuide(album.id);
+            }});
+            actions.appendChild(guideBtn);
 
             var cmpBtn = document.createElement("button");
             cmpBtn.type = "button";
@@ -1033,6 +1598,10 @@ def _render_index() -> str:
           renderFiltered();
         }});
 
+        document.querySelector("#close-guide").addEventListener("click", function () {{
+          guidePanel.classList.add("hidden");
+        }});
+
         fetch("./api/catalogue", {{
           headers: authenticatedHeaders({{ "Accept": "application/json" }})
         }})
@@ -1045,6 +1614,9 @@ def _render_index() -> str:
           .then(function (payload) {{
             allAlbums = (payload && payload.albums) || [];
             renderFiltered();
+            loadAvailability();
+            updateStatusPolling();
+            pollHallStatus();
           }})
           .catch(function () {{
             clearNode(list);
@@ -1063,11 +1635,20 @@ def create_hall_router(
     *,
     config: Config | None = None,
     settings_mgr: object | None = None,
+    availability_checker: Callable[..., object] | None = None,
+    user_state_path: Path | None = None,
+    play_release: Callable[[_Album, str], bool] | None = None,
 ) -> APIRouter:
     """Create the optional concert-hall API and native HTML view."""
 
     albums = _load_catalogue(catalogue_path)
     albums_by_id = {album.album_id: album for album in albums}
+    availability = _AvailabilityCache(play_album, availability_checker)
+    if user_state_path is None and config is not None:
+        state_dir = getattr(config, "state_dir", None)
+        if state_dir:
+            user_state_path = Path(state_dir) / "hall-user-state.json"
+    user_state = _HallUserState(user_state_path)
     router = APIRouter(prefix="/hall-app")
 
     @router.get("/", response_class=HTMLResponse)
@@ -1075,14 +1656,100 @@ def create_hall_router(
         return HTMLResponse(_render_index())
 
     @router.get("/api/catalogue")
-    def get_catalogue() -> dict[str, object]:
-        return {"albums": [album.as_public_dict() for album in albums]}
+    def get_catalogue(
+        include_availability: bool = False,
+        with_availability: bool = False,
+        zone_id: str = "",
+    ) -> dict[str, object]:
+        public_albums = [album.as_public_dict() for album in albums]
+        if include_availability or with_availability:
+            for public in public_albums:
+                album = albums_by_id[public["id"]]
+                ok, reason, cached = availability.check(album, zone_id)
+                public.update({"available": ok, "availability_reason": reason, "availability_cached": cached})
+        return {"albums": public_albums}
+
+    @router.get("/api/availability")
+    def get_availability(
+        album_ids: str = "",
+        album_id: str = "",
+        zone_id: str = "",
+    ) -> dict[str, object]:
+        raw_ids = [part.strip() for part in (album_ids or "").split(",") if part.strip()]
+        if album_id.strip():
+            raw_ids.append(album_id.strip())
+        wanted = []
+        seen: set[str] = set()
+        for aid in raw_ids or [album.album_id for album in albums]:
+            if aid in seen or aid not in albums_by_id:
+                continue
+            seen.add(aid)
+            wanted.append(aid)
+        rows = []
+        for aid in wanted:
+            ok, reason, cached = availability.check(albums_by_id[aid], zone_id)
+            rows.append(
+                {
+                    "id": aid,
+                    "available": ok,
+                    "cached": cached,
+                    "reason": reason,
+                }
+            )
+        return {"albums": rows}
+
+    @router.get("/api/status")
+    def get_status() -> dict[str, object]:
+        return {"ok": True, "availability_cached": availability.cached_count()}
 
     @router.post("/api/play")
     def play(request: _PlayRequest) -> dict[str, bool]:
         if request.album_id not in albums_by_id:
             raise HTTPException(status_code=404, detail="Unknown album")
-        return {"ok": bool(play_album(request.album_id, request.zone_id))}
+        if play_release is None:
+            ok = bool(play_album(request.album_id, request.zone_id))
+        else:
+            ok = bool(play_release(albums_by_id[request.album_id], request.zone_id))
+        availability.record_playback(request.album_id, request.zone_id, ok)
+        return {"ok": ok}
+
+    @router.post("/api/ai/guide")
+    def guide(request: _GuideRequest) -> dict[str, object]:
+        album = albums_by_id.get(request.album_id)
+        if album is None:
+            raise HTTPException(status_code=404, detail="Unknown album")
+        return _build_guide(
+            album,
+            question=request.question,
+            config=config,
+            settings_mgr=settings_mgr,
+        )
+
+    @router.get("/api/user-state")
+    def get_user_state() -> dict[str, object]:
+        return user_state.snapshot()
+
+    @router.post("/api/user-state")
+    def update_user_state(payload: dict[str, Any]) -> dict[str, object]:
+        action = str(payload.get("action") or "")
+        try:
+            if action == "update_preferences":
+                preferences = payload.get("preferences")
+                if not isinstance(preferences, dict):
+                    raise HTTPException(status_code=400, detail="Invalid preferences")
+                return user_state.update_preferences(preferences)
+            if action == "save_plan":
+                plan = payload.get("plan")
+                if not isinstance(plan, dict) or not str(plan.get("id") or ""):
+                    raise HTTPException(status_code=400, detail="Invalid plan")
+                return user_state.save_plan(plan)
+            if action == "delete_plan":
+                return user_state.delete_plan(str(payload.get("plan_id") or ""))
+        except HTTPException:
+            raise
+        except OSError:
+            raise HTTPException(status_code=500, detail="Unable to persist Hall state")
+        raise HTTPException(status_code=400, detail="Unknown user-state action")
 
     @router.post("/api/ai/compare-card")
     def compare_card(request: _CompareRequest) -> dict[str, object]:

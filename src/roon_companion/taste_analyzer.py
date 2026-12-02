@@ -23,7 +23,7 @@ from collections import Counter
 import requests
 
 from .daily_album import GENRE_ZH
-from .smart_radio import _detect_lang, _norm
+from .smart_radio import _detect_lang, _norm, album_directory
 
 LANG_ZH = {
     "west": "欧美",
@@ -123,11 +123,11 @@ class TasteAnalyzerEngine:
             "report": None,
         }
 
-    def _save_state(self):
+    def _save_state(self, state: dict):
         os.makedirs(self._state_dir, exist_ok=True)
         tmp = self.report_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self._state, f, ensure_ascii=False, indent=2)
+            json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.report_path)
 
     def set_interval_hours(self, hours: int) -> int:
@@ -437,6 +437,14 @@ class TasteAnalyzerEngine:
                     "SELECT id, played_at, zone, title, artist, album, duration FROM play_history ORDER BY played_at ASC, id ASC"
                 ).fetchall()]
 
+                current_dirs = {
+                    os.path.realpath(album_directory(row[0]))
+                    for row in c.execute("SELECT path FROM tracks_index WHERE path IS NOT NULL AND path != ''")
+                }
+
+            def current_album_dir(path):
+                return bool(path and os.path.realpath(path) in current_dirs and os.path.isdir(path))
+
             total_plays = len(rows)
             split_idx = max(0, total_plays - max(40, int(total_plays * 0.45))) if total_plays > 15 else 0
             baseline_rows = rows[:split_idx]
@@ -503,15 +511,16 @@ class TasteAnalyzerEngine:
                         afs = json.load(f)
                     seen_dirs = set()
                     for path_k, ts_v in sorted(afs.items(), key=lambda x: x[1], reverse=True):
-                        if not str(path_k).startswith("/"):
+                        if not current_album_dir(path_k):
                             continue
                         if now - float(ts_v) <= 14 * 86400 and path_k not in seen_dirs:
                             seen_dirs.add(path_k)
-                            parts = path_k.strip("/").split("/")
+                            relative = os.path.relpath(path_k, self.db.music_root) if self.db.music_root else path_k
+                            parts = relative.strip("/").split("/")
                             # <music_root>/<zone>/<artist>/<album>
                             alb_name = parts[-1] if parts else path_k
                             art_name = parts[-2] if len(parts) >= 2 else ""
-                            zone_name = parts[2] if len(parts) >= 3 else ""
+                            zone_name = parts[0] if len(parts) >= 3 else ""
                             if art_name in ("单曲", "演奏家与乐团合集") and len(parts) >= 3:
                                 art_name = parts[-2]
                             recent_imports.append({
@@ -526,7 +535,7 @@ class TasteAnalyzerEngine:
             prof_by_ctime = []
             for p in (self.smart_radio.profiles or {}).values():
                 d = p.get("dir")
-                if d and os.path.isdir(d):
+                if current_album_dir(d):
                     try:
                         mt = os.path.getmtime(d)
                         if now - mt <= 7 * 86400:
@@ -614,11 +623,12 @@ class TasteAnalyzerEngine:
             roon_fav_count = len(roon_fav_tracks)
 
             # Weight Roon favorites into recent genre/lang/artist signals (2x weight)
+            preference_scores = recent_artists.copy()
             for fv in roon_fav_tracks[:60]:
                 art = (fv.get("artist") or "").strip()
                 alb = (fv.get("album") or "").strip()
                 if art:
-                    recent_artists[art] += 2
+                    preference_scores[art] += 2
                 prof = self.smart_radio._find_profile(alb, art) if (alb or art) else {}
                 lang = prof.get("lang") or _detect_lang(art, alb, fv.get("title") or "", prof.get("genres") or [], prof.get("zone") or "")
                 if lang:
@@ -630,13 +640,15 @@ class TasteAnalyzerEngine:
             surged_artists = []
             r_tot = max(1, len(recent_rows))
             b_tot = max(1, len(baseline_rows))
-            for art, cnt in recent_artists.most_common(12):
+            for art, score in preference_scores.most_common(12):
+                cnt = recent_artists[art]
                 r_share = cnt / r_tot
                 b_share = base_artists.get(art, 0) / b_tot
                 surged_artists.append({
                     "artist": art,
                     "recent_plays": cnt,
                     "total_plays": all_artists.get(art, cnt),
+                    "preference_score": score,
                     "baseline_plays": base_artists.get(art, 0),
                     "delta_pct": round((r_share - b_share) * 100, 1),
                 })
@@ -820,7 +832,7 @@ class TasteAnalyzerEngine:
                     "allow_same_artist": False,
                 })
 
-            recommendations = self._discover_out_of_library_albums(seeds, owned, limit=8)
+            recommendations = self._discover_out_of_library_albums(seeds, owned, limit=8) if seeds else []
 
             prev_play_id = int(prev_snap.get("max_play_id") or 0)
             cur_max_play_id = rows[-1]["id"] if rows else 0
@@ -855,14 +867,14 @@ class TasteAnalyzerEngine:
             }
 
             with self._lock:
-                self._state["last_analyzed_ts"] = now
-                self._state["snapshot_prev"] = {
-                    "max_play_id": cur_max_play_id,
-                    "liked_ids": cur_liked_ids,
-                    "ts": now,
+                state = {
+                    **self._state,
+                    "last_analyzed_ts": now,
+                    "snapshot_prev": {"max_play_id": cur_max_play_id, "liked_ids": cur_liked_ids, "ts": now},
+                    "report": report,
                 }
-                self._state["report"] = report
-                self._save_state()
+                self._save_state(state)
+                self._state = state
             return report
         finally:
             with self._lock:
@@ -876,6 +888,7 @@ class TasteAnalyzerEngine:
                 d = list(self._state.get("dismissed_keys") or [])
                 if rec_key not in d:
                     d.append(rec_key)
-                    self._state["dismissed_keys"] = d[-200:]
-                    self._save_state()
+                    state = {**self._state, "dismissed_keys": d[-200:]}
+                    self._save_state(state)
+                    self._state = state
         return self.analyze(force=True)

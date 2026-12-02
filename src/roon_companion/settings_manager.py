@@ -223,7 +223,7 @@ class SettingsManager:
         self._lock = threading.RLock()
         self.settings_readonly = bool(settings_readonly)
         self.lan_sensitive_locked = bool(lan_sensitive_locked)
-        self.hard_max_volume = max(10, min(100, int(hard_max_volume or 100)))
+        self.hard_max_volume = max(0, min(100, int(hard_max_volume)))
         self.allow_antigravity_local = bool(allow_antigravity_local)
         self.env_locks: set[str] = set(env_locks or ())
         self._legacy_db = legacy_db
@@ -351,7 +351,7 @@ class SettingsManager:
             merged = self._apply_env_locks_on_effective(merged)
             # Enforce hard volume ceiling
             mv = int(merged["playback"].get("max_volume", self.hard_max_volume))
-            merged["playback"]["max_volume"] = max(10, min(self.hard_max_volume, mv))
+            merged["playback"]["max_volume"] = max(0, min(self.hard_max_volume, mv))
             return merged
 
     def get_ai(self) -> dict[str, Any]:
@@ -605,8 +605,8 @@ class SettingsManager:
                 if "max_volume" in p_pb:
                     self._assert_writable("playback", "max_volume")
                     mv = int(p_pb["max_volume"])
-                    if mv < 10 or mv > self.hard_max_volume:
-                        raise SettingsValidationError(f"全局音量上限须在 10 到 {self.hard_max_volume} 之间")
+                    if mv < 0 or mv > self.hard_max_volume:
+                        raise SettingsValidationError(f"全局音量上限须在 0 到 {self.hard_max_volume} 之间")
                     cur_pb["max_volume"] = mv
                 if "auto_radio_enabled" in p_pb:
                     self._assert_writable("playback", "auto_radio_enabled")

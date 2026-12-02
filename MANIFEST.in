@@ -1,5 +1,5 @@
 include CHANGELOG.md README.zh-CN.md THIRD_PARTY_NOTICES.md config.example.json
 recursive-include docs *.md *.png
-include tools/roon_image_audit.py tools/privacy_scan.py
+include tools/roon_image_audit.py tools/privacy_scan.py tools/check_browser.py
 recursive-include skills *.md
-include tests/browser-assets.test.cjs
+recursive-include tests *.test.cjs

@@ -31,7 +31,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 
 截图使用虚构的曲库、封面、歌词和音区。
 
-[下载正式版并查看更新记录](https://github.com/xqdwww/roon-companion/releases/tag/v1.0.0)
+[下载正式版并查看更新记录](https://github.com/xqdwww/roon-companion/releases/tag/v1.1.0)
 
 ---
 
@@ -40,7 +40,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 环境要求：**Python 3.11+**。
 
 ```bash
-git clone --branch v1.0.0 https://github.com/xqdwww/roon-companion.git
+git clone --branch v1.1.0 https://github.com/xqdwww/roon-companion.git
 cd roon-companion
 python3 -m venv .venv
 . .venv/bin/activate
@@ -83,21 +83,22 @@ cp config.example.json config.json
 
 | 层级 | 所需条件 | 可用能力 |
 | --- | --- | --- |
-| **1. 核心遥控** *(开箱即用)* | 仅需连接 Roon Core | 多音区播控、队列管理、分设备音量上限防误触、渐弱睡眠定时、音乐闹钟、OLED 黑胶副屏、深浅色主题、iOS 快捷指令单链接口（`/api/quick/*`） |
-| **2. 本地曲库增强** *(可选)* | 配置 `music_root` | 无损文件内嵌歌词（FLAC/MP4/MP3/DSF）与 `.lrc` 解析、本地母带规格与随碟 PDF 册查看、6 维离线智能整专电台、11 个原生 `.m3u8` 轮换歌单、中英双语古典检索引擎、每日一碟取证、可选古典/爵士音乐厅（`/hall-app/`） |
-| **3. 联网与 AI 接口** *(可选，网页 `⚙ 设置` 配置)* | 在设置弹窗中按需开启 | 统一 AI 接口（OpenAI / Anthropic Claude / Google Gemini / DeepSeek / OpenRouter / Ollama / 通用 OpenAI 兼容网关）、8 平台网络音乐库（Apple Music / 网易云音乐 / Deezer / Spotify / Tidal / Qobuz / QQ 音乐 / 自定义模板）、LRCLIB/网易云歌词补全、精选无损网络电台 |
+| **1. 核心遥控** *(开箱即用)* | 仅需连接 Roon Core | 多音区播控、队列管理、全局与分设备音量上限、安全音区选择、渐弱睡眠定时、音乐闹钟、OLED 黑胶副屏、深浅色主题、iOS 快捷指令单链接口（`/api/quick/*`） |
+| **2. 本地曲库增强** *(可选)* | 配置 `music_root` | 内嵌歌词与校时、更正（FLAC/MP4/MP3/DSF）、本地母带规格与随碟 PDF 册查看、6 维离线智能整专电台、11 个原生 `.m3u8` 轮换歌单、中英双语古典检索引擎、每日一碟取证、可选古典/爵士音乐厅（`/hall-app/`） |
+| **3. 联网与 AI 接口** *(可选，网页 `⚙ 设置` 配置)* | 在设置弹窗中按需开启 | 统一 AI 接口（OpenAI / Anthropic Claude / Google Gemini / DeepSeek / OpenRouter / Ollama / 通用 OpenAI 兼容网关）、8 平台网络音乐库（Apple Music / 网易云音乐 / Deezer / Spotify / Tidal / Qobuz / QQ 音乐 / 自定义模板）、LRCLIB/网易云歌词补全、自动刷新双语 AI 翻译、精选无损网络电台 |
 
 ---
 
 ## 核心特性
 
-- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS + 严格 **ES2018** JavaScript，内置 WebSocket + HTTP 自动轮询降级及手动深浅色切换，兼容目标为 **iPad mini 2 的 iOS 12.5.8 Safari**。
-- **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。独立 `/display` 副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
+- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS 与严格 **ES2018** JavaScript，深浅两种主题共用单色 SVG 图标。WebSocket 与 HTTP 轮询按同一顺序更新播放状态，兼容目标为 **iPad mini 2 的 iOS 12.5.8 Safari**。
+- **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。主控台可查找和预览歌词、校准时间及恢复原词。可选 AI 翻译完成后两端自动刷新。独立副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
 - **统一设置中心（`⚙ 设置`）**：4 组运行时配置（**AI 接口**、**网络曲库**、**播放与外观**、**系统状态**）以 `0600` 原子写入 `state_dir/runtime_settings.json`，改完即时热生效；提供一键连通性测试、密钥脱敏、SSRF URL 校验与切换主机防密钥外泄保护。
-- **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。
-- **智能整专电台与 11 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、11 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`）、播前最多 5 碟预览与锁定重抽，外加 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
+- **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。搜索结果显示时长，并兼容第三幕与 Act III 等幕次写法。
+- **智能整专电台与 11 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、11 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`），写入带回退备份。播前最多预览 5 张专辑，可立即播放、排队或下一首播。无损书签仅接受所有已索引曲目均确认无损的发行。另有 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
 - **每日一碟导赏与听歌品味动向**：每日精选专辑与本地母带规格/演职员取证（`daily_album.py`）、近期听歌趋势与库外同脉络探索（`taste_analyzer.py`）、本周三条线索、路径沙箱隔离的随碟册预览，以及三步馆藏延伸漫游（`companion_features.py`）。
-- **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。
+- **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。馆藏可用性使用缓存，页面隐藏时暂停轮询，AI 离线时提供本地导聆。
+- **音区安全与稍后续听** — 全局和分设备音量上限覆盖实时调节与睡眠恢复。保存播放位置后可继续听；在「我的」查看伴侣红心、音乐厅计划与 Roon 歌单。
 - **只读 Roon 头像/封面审计工具**：附带 [`tools/roon_image_audit.py`](tools/roon_image_audit.py) 直接通过 Roon Extension API 扫描缺失头像与封面的艺人/作曲家/专辑，以及 [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) 整理规范。
 
 ---
@@ -161,6 +162,9 @@ src/roon_companion/
 ├── bridge.py               # 线程安全 Roon API 桥接、0600 令牌存储、睡眠定时与闹钟调度
 ├── config.py               # 显式 JSON + 环境变量配置加载与校验
 ├── hall.py                 # 可选音乐厅路由、版本对比卡、双方案排单与 scan-hall CLI
+├── lyric_editing.py        # 歌词候选、校时、更正、恢复和翻译
+├── file_transactions.py   # 原子曲库写入、回退日志和 SMB 文件锁回退
+├── recording.py           # 曲目标题匹配和时长查找
 ├── lyrics_db.py            # SQLite 索引、内嵌/LRC/在线歌词、红心收藏、闹钟与播放历史
 ├── classical_search.py     # 中英双语古典作品与作曲家检索引擎
 ├── smart_radio.py          # 6 维离线专辑亲和度续播引擎
@@ -171,6 +175,8 @@ src/roon_companion/
 └── static/
     ├── index.html          # 主控台（严守 ES2018，深浅双色，桌面/iPad/手机自适应）
     ├── display.html        # OLED 黑胶转盘与远距双语歌词副屏
+    ├── assets.js            # 鉴权媒体地址和队列渲染辅助
+    ├── lyric-timing.js      # 两端共用的同步歌词定位
     └── live_radio_stations.json
 ```
 
@@ -183,6 +189,8 @@ python -m pip install -e '.[dev]'
 python tools/privacy_scan.py
 ruff check .
 python -m compileall -q src tests tools
+node --test tests/*.test.cjs
+python tools/check_browser.py
 python -m pytest -q
 ```
 

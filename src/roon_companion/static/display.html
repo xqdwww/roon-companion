@@ -41,12 +41,16 @@ html, body {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; pointer-events: none;
   background: #000; opacity: 0; transition: opacity 0.4s ease;
 }
+
+/* Subtle always-on corner clock while playing */
 .mini-clock {
   position: fixed; left: 22px; bottom: 16px; z-index: 15;
   font-size: 14px; font-weight: 600; letter-spacing: 0.8px;
   color: rgba(248,248,250,0.34); font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+
+/* Floating auto-hiding HUD (iOS 12 safe spacing without relying on flex gap) */
 .hud {
   position: fixed; top: 16px; top: calc(env(safe-area-inset-top, 0px) + 14px);
   right: 16px; left: 16px; z-index: 30;
@@ -66,10 +70,10 @@ html, body {
 }
 .hbtn.active { border-color: var(--gold); color: var(--gold); background: rgba(230,191,103,0.16); }
 .disp-zone-picker { position: relative; }
-.disp-zone-toggle {
+.disp-zone-toggle, #btnDispMore {
   width: 44px; min-width: 44px; padding: 0;
 }
-.disp-zone-toggle svg { width: 18px; height: 18px; pointer-events: none; }
+.disp-zone-toggle svg, #btnDispMore svg { width: 18px; height: 18px; pointer-events: none; }
 .disp-zone-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 46;
   width: 280px; max-width: calc(100vw - 32px); max-height: 60vh;
@@ -108,7 +112,9 @@ html, body {
 .vol-hud button {
   background: none; border: none; color: var(--text); font-size: 16px; font-weight: 700;
   min-width: 34px; min-height: 36px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0;
 }
+.vol-hud button svg { width: 16px; height: 16px; display: block; }
 .vol-hud span {
   min-width: 30px; text-align: center; font-size: 14px; font-weight: 700; color: var(--gold);
   font-variant-numeric: tabular-nums;
@@ -128,9 +134,14 @@ html, body {
   text-align: left; text-decoration: none; cursor: pointer;
   display: flex; align-items: center; justify-content: space-between;
 }
+.disp-more-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.88; }
 .disp-more-item:active { background: rgba(255,255,255,0.10); }
 .disp-more-item.active { color: var(--gold); }
 .disp-more-sep { height: 1px; background: rgba(255,255,255,0.10); margin: 4px 8px; }
+.disp-ico-inline { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; flex-shrink: 0; }
+.disp-ico-after { width: 13px; height: 13px; vertical-align: -2px; margin-left: 4px; flex-shrink: 0; }
+.clk-d-kicker, .clk-d-btn { display: inline-flex; align-items: center; justify-content: center; }
+.clk-d-kicker { justify-content: flex-start; }
 .inst-card {
   display: flex; flex-direction: column; justify-content: center;
   height: 100%; padding: 24px 14px; text-align: left;
@@ -144,6 +155,8 @@ html, body {
 }
 .inst-up-lbl { font-size: 12px; color: #9c9890; letter-spacing: 0.08em; margin-bottom: 8px; }
 .inst-up-row { font-size: 14px; color: #d6d5dc; padding: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Main Stage (Landscape iPad default, including 1024x768 iPad Mini 2!) */
 .stage {
   position: relative; z-index: 2; width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
@@ -152,6 +165,7 @@ html, body {
 }
 .stage.center-mode .right-pane { display: none; }
 .stage.center-mode .left-pane { max-width: 520px; width: 100%; margin-right: 0; }
+
 .left-pane {
   width: 42%; max-width: 420px; flex-shrink: 0; margin-right: 44px;
   display: flex; flex-direction: column; align-items: center; text-align: center;
@@ -159,22 +173,30 @@ html, body {
 .right-pane {
   flex: 1; height: 84vh; min-width: 0; position: relative;
 }
+
+/* Art Container — explicit fallback sizes for iOS 12 (no min() support), enhanced with min() on modern iPadOS */
 .art-wrap {
   position: relative; width: 310px; height: 310px;
   width: min(35vw, 43vh, 380px); height: min(35vw, 43vh, 380px);
-  margin-bottom: 22px; cursor: default;
+  margin-bottom: 22px; cursor: pointer;
 }
 .stage.center-mode .art-wrap {
   width: 360px; height: 360px;
   width: min(44vw, 50vh, 420px); height: min(44vw, 50vh, 420px);
 }
+
+/* Classic Cover */
 .classic-art {
   width: 100%; height: 100%; border-radius: 24px; overflow: hidden;
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
   border: 1px solid rgba(255,255,255,0.14);
 }
 .classic-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.vinyl-wrap { position: relative; width: 100%; height: 100%; display: none; }
+
+/* Spinning Vinyl */
+.vinyl-wrap {
+  position: relative; width: 100%; height: 100%; display: none;
+}
 .vinyl-disc {
   width: 100%; height: 100%; border-radius: 50%;
   background:
@@ -213,6 +235,7 @@ html, body {
   pointer-events: none; z-index: 6;
 }
 .tonearm.engaged { transform: rotate(4deg); }
+
 .meta-title {
   font-size: 26px; font-size: clamp(20px, 2.5vw, 32px);
   font-weight: 800; line-height: 1.24; letter-spacing: -0.3px;
@@ -226,6 +249,8 @@ html, body {
 .meta-alb {
   margin-top: 4px; font-size: 13px; font-size: clamp(12px, 1.2vw, 15px); color: var(--muted);
 }
+
+/* Progress Bar */
 .prog-wrap { width: 100%; max-width: 350px; margin-top: 18px; }
 .prog-track {
   width: 100%; height: 6px; border-radius: 999px;
@@ -240,6 +265,8 @@ html, body {
   display: flex; justify-content: space-between; margin-top: 7px;
   font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
+
+/* High-Contrast Far-Field Reading Lyrics (>=5.5:1 across room) */
 .lyrics-box {
   height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;
   padding: 36vh 16px 46vh; scrollbar-width: none; scroll-behavior: smooth;
@@ -270,6 +297,8 @@ html, body {
 .ll.near .tr { font-size: 17px; color: #c4bcaa; }
 .ll.active .tr { font-size: 18px; color: #e6bf67; font-weight: 600; }
 .ll.plain { color: #d6d5dc; font-size: 21px; font-size: clamp(19px, 2.0vw, 24px); cursor: default; }
+
+/* B5 Per-Device Far-Field Font Size Presets (Safari 12 safe) */
 html.disp-sz-lg .ll { font-size: 23px; }
 html.disp-sz-lg .ll.near { font-size: 27px; }
 html.disp-sz-lg .ll.active { font-size: 34px; }
@@ -280,6 +309,8 @@ html.disp-sz-xl .ll.near { font-size: 30px; }
 html.disp-sz-xl .ll.active { font-size: 38px; }
 html.disp-sz-xl .ll .tr { font-size: 20px; }
 html.disp-sz-xl .ll.active .tr { font-size: 22px; }
+
+/* A5 Instrumental Movement Cue Callout */
 .inst-cue-box {
   margin-top: 16px; padding: 14px 16px; border-radius: 14px;
   background: rgba(230, 191, 103, 0.09); border: 1px solid rgba(230, 191, 103, 0.28);
@@ -287,9 +318,13 @@ html.disp-sz-xl .ll.active .tr { font-size: 22px; }
 .inst-cue-src {
   font-size: 11px; font-weight: 700; color: var(--gold); letter-spacing: 0.06em; margin-bottom: 6px;
 }
-.inst-cue-txt { font-size: 17px; line-height: 1.62; color: #f0efe9; font-weight: 500; }
+.inst-cue-txt {
+  font-size: 17px; line-height: 1.62; color: #f0efe9; font-weight: 500;
+}
 html.disp-sz-lg .inst-cue-txt { font-size: 19px; }
 html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
+
+/* Ambient Standby Clock + Daily Album Art Frame */
 #clockScreen {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; display: none;
   align-items: center; justify-content: center; padding: 36px 48px;
@@ -298,11 +333,17 @@ html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
 }
 body.standby #clockScreen { display: flex; }
 body.standby #stage, body.standby #miniClock { visibility: hidden; }
-.clk-layout { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 1040px; }
-.clk-left { flex: 1; text-align: center; padding-right: 28px; }
+.clk-layout {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; max-width: 1040px;
+}
+.clk-left {
+  flex: 1; text-align: center; padding-right: 28px;
+}
 .clk-time {
   font-size: 120px; font-size: clamp(72px, 12vw, 152px);
-  font-weight: 200; letter-spacing: -4px; font-variant-numeric: tabular-nums; line-height: 1;
+  font-weight: 200; letter-spacing: -4px;
+  font-variant-numeric: tabular-nums; line-height: 1;
 }
 .clk-date {
   margin-top: 14px; font-size: 20px; font-size: clamp(16px, 2vw, 24px);
@@ -315,6 +356,8 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
   cursor: pointer; max-width: 440px;
 }
 .clk-pill img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; margin-right: 12px; }
+
+/* Standby Daily Album Frame on Right */
 .clk-daily {
   width: 380px; max-width: 42%; flex-shrink: 0;
   padding: 20px; border-radius: 22px; text-align: left;
@@ -344,6 +387,7 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
   margin-top: 14px; width: 100%; padding: 10px 14px; border-radius: 12px; border: none;
   background: var(--gold); color: #12100a; font-size: 14px; font-weight: 800; cursor: pointer;
 }
+
 #dispToast {
   position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 70;
   padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 600;
@@ -351,6 +395,8 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
   opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
 }
 #dispToast.show { opacity: 1; }
+
+/* Compact height tuning for classic 4:3 iPad Mini 2 / Air landscape (1024x768) */
 @media (min-width: 820px) and (max-height: 800px) {
   .stage { padding: 28px 34px; }
   .left-pane { margin-right: 32px; }
@@ -358,6 +404,8 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
   .meta-title { font-size: 24px; }
   .prog-wrap { margin-top: 14px; }
 }
+
+/* Portrait Mobile / Vertical iPad Adaptation */
 @media (max-width: 819px), (orientation: portrait) {
   .stage { flex-direction: column; padding: 62px 22px 24px; }
   .left-pane { width: 100%; max-width: 420px; margin-right: 0; margin-bottom: 16px; }
@@ -369,9 +417,46 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
   .clk-left { padding-right: 0; margin-bottom: 22px; }
   .clk-daily { width: 100%; max-width: 380px; }
 }
+html[data-theme="light"] {
+  --bg: #f5ecdd;
+  --text: #29211b;
+  --muted: #69584a;
+  --gold: #78541c;
+}
+html[data-theme="light"] #bgGlow.on { opacity: 0.23; }
+html[data-theme="light"] #bgVignette {
+  background: radial-gradient(circle at center, rgba(245,236,221,0.14), rgba(245,236,221,0.84));
+}
+html[data-theme="light"] .hbtn,
+html[data-theme="light"] .disp-zone-menu,
+html[data-theme="light"] .disp-more-menu,
+html[data-theme="light"] .vol-hud,
+html[data-theme="light"] .clk-pill,
+html[data-theme="light"] .clk-daily {
+  background: rgba(255,248,233,0.93);
+  border-color: rgba(84,61,37,0.23);
+}
+html[data-theme="light"] .mini-clock { color: var(--muted); }
+html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
+.inst-up-lbl { white-space: nowrap; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+    <g id="action-settings"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g>
+    <g id="action-search"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></g>
+    <g id="action-copy"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/></g>
+    <g id="action-play"><polygon points="7 4 19 12 7 20 7 4"/></g>
+    <g id="action-next"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></g>
+    <g id="action-disc"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g>
+    <g id="action-note"><path d="M9 18V6l11-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></g>
+    <g id="action-book"><path d="M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2z"/><path d="M22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></g>
+    <g id="action-star"><polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.8 12 17.8 6.2 20.8 7.3 14.4 2.6 9.8 9.1 8.9 12 3"/></g>
+    <g id="action-moon"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></g>
+    <g id="action-file"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></g>
+    <g id="action-spark"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z"/></g>
+    <g id="action-volume"><path d="M4 10v4h4l5 4V6l-5 4H4z"/><path d="M16 9.5a4 4 0 0 1 0 5"/><path d="M18.5 7a7.5 7.5 0 0 1 0 10"/></g>
+</defs></svg>
 <div id="bgGlow"></div>
 <div id="bgVignette"></div>
 <div id="dimOverlay"></div>
@@ -385,7 +470,7 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
               onclick="event.stopPropagation(); toggleDispZonePicker()"
               data-tip="切换播放输出" aria-label="选择播放输出"
               aria-haspopup="listbox" aria-expanded="false" aria-controls="dispZoneMenu">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M7 19V5"></path><path d="m4 8 3-3 3 3"></path>
           <path d="M17 5v14"></path><path d="m14 16 3 3 3-3"></path>
         </svg>
@@ -394,33 +479,35 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
     </div>
   </div>
   <div class="hud-group">
-    <button id="btnPP" class="hbtn" onclick="ctrl('playpause')" aria-label="播放暂停">⏯</button>
+    <button id="btnPP" class="hbtn" onclick="ctrl('playpause')" aria-label="播放暂停"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path id="btnPPIcon" d="M8 5v14l11-7z"/></svg></button>
     <div id="volHud" class="vol-hud" style="display:none">
-      <button onclick="stepVol(-3)" title="音量减">−</button>
+      <button onclick="stepVol(-3)" title="音量减" aria-label="音量减"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
       <span id="hudVolVal">--</span>
-      <button onclick="stepVol(3)" title="音量加">＋</button>
+      <button onclick="stepVol(3)" title="音量加" aria-label="音量加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
-    <button id="btnDispMore" class="hbtn" onclick="event.stopPropagation(); toggleDispMore()">更多 ▾</button>
+    <button id="btnDispMore" type="button" class="hbtn" title="更多操作" aria-label="更多操作" aria-controls="dispMoreMenu" aria-expanded="false" onclick="event.stopPropagation(); toggleDispMore()">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="20" cy="12" r="1.8"/></svg>
+    </button>
   </div>
 </div>
 
 <div id="dispMoreMenu" class="disp-more-menu" onclick="event.stopPropagation()">
-  <button class="disp-more-item" onclick="ctrl('previous'); toggleDispMore(false)"><span>上一首</span><span>⏮</span></button>
-  <button class="disp-more-item" onclick="ctrl('next'); toggleDispMore(false)"><span>下一首</span><span>⏭</span></button>
+  <button class="disp-more-item" onclick="ctrl('previous'); toggleDispMore(false)"><span>上一首</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
+  <button class="disp-more-item" onclick="ctrl('next'); toggleDispMore(false)"><span>下一首</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
   <div class="disp-more-sep"></div>
-  <button id="btnStyle" class="disp-more-item" onclick="toggleArtStyle(); toggleDispMore(false)">💿 切换黑胶 / 封面</button>
-  <button id="btnFontScale" class="disp-more-item" onclick="cycleFontScale()">🔤 字号：标准</button>
-  <button id="btnWake" class="disp-more-item" onclick="toggleWake()">☀️ 常亮</button>
-  <button id="btnDim" class="disp-more-item" onclick="cycleDim()">🌙 亮度：明亮</button>
-  <button id="btnClock" class="disp-more-item" onclick="toggleClockForce(); toggleDispMore(false)">🕒 待机时钟</button>
-  <button class="disp-more-item" onclick="toggleFS(); toggleDispMore(false)"><span>全屏切换</span><span>⛶</span></button>
+  <button id="btnStyle" class="disp-more-item" onclick="toggleArtStyle(); toggleDispMore(false)"><span id="btnStyleLbl">切换黑胶 / 封面</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+  <button id="btnFontScale" class="disp-more-item" onclick="cycleFontScale()"><span id="btnFontScaleLbl">字号：标准</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L12 5l7 14"/><path d="M7.8 14h8.4"/></svg></button>
+  <button id="btnWake" class="disp-more-item" onclick="toggleWake()"><span id="btnWakeLbl">常亮</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+  <button id="btnDim" class="disp-more-item" onclick="cycleDim()"><span id="btnDimLbl">亮度：明亮</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
+  <button id="btnClock" class="disp-more-item" onclick="toggleClockForce(); toggleDispMore(false)"><span id="btnClockLbl">待机时钟</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg></button>
+  <button class="disp-more-item" onclick="toggleFS(); toggleDispMore(false)"><span>全屏切换</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
   <div class="disp-more-sep"></div>
-  <a class="disp-more-item" href="/"><span>返回控制台</span><span>←</span></a>
+  <a class="disp-more-item" href="/"><span>返回控制台</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></a>
 </div>
 
 <main id="stage" class="stage center-mode">
   <div class="left-pane">
-    <div class="art-wrap" title="轻点唤醒顶部控制栏（切换黑胶/封面请在「更多」菜单操作，防误触）">
+    <div class="art-wrap" style="cursor:default" title="轻点唤醒顶部控制栏（切换黑胶/封面请在「更多」菜单操作，防误触）">
       <div id="classicArt" class="classic-art">
         <img id="coverMain" alt="">
       </div>
@@ -460,12 +547,12 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
         <img id="clkImg" alt="">
         <div style="text-align:left;min-width:0">
           <div id="clkTrack" style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px"></div>
-          <div id="clkAction" style="font-size:12px;color:var(--gold);margin-top:2px">继续播放 ▶</div>
+          <div id="clkAction" style="font-size:12px;color:var(--gold);margin-top:2px;display:inline-flex;align-items:center"><span>继续播放</span><svg class="disp-ico-after" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-play"/></svg></div>
         </div>
       </div>
     </div>
     <div id="clkDaily" class="clk-daily">
-      <div id="clkDKicker" class="clk-d-kicker">📖 今日一碟 · 每日好专辑</div>
+      <div id="clkDKicker" class="clk-d-kicker"><svg class="disp-ico-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg><span id="clkDKickerTxt">今日一碟 · 每日好专辑</span></div>
       <div class="clk-d-row">
         <img id="clkDCover" alt="">
         <div style="flex:1;min-width:0">
@@ -475,12 +562,13 @@ body.standby #stage, body.standby #miniClock { visibility: hidden; }
         </div>
       </div>
       <div id="clkDHook" class="clk-d-hook"></div>
-      <button class="clk-d-btn" onclick="playStandbyDaily()">▶ 立即整张播放今日一碟</button>
+      <button class="clk-d-btn" onclick="playStandbyDaily()"><svg class="disp-ico-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-play"/></svg><span id="clkDBtnTxt">立即整张播放今日一碟</span></button>
     </div>
   </div>
 </div>
 
 <script src="/static/assets.js"></script>
+<script src="/static/lyric-timing.js"></script>
 <script>
 var $ = function(id) { return document.getElementById(id); };
 var esc = function(s) {
@@ -502,6 +590,7 @@ function safeScroll(el, top, smooth) {
   }
   el.scrollTop = t;
 }
+
 function getAuthToken() {
   try { return sessionStorage.getItem('roonCompanionToken') || ''; } catch (e) { return ''; }
 }
@@ -522,11 +611,20 @@ var lastSyncWallTs = 0;
 var pausedSince = null;
 var lastLyrSig = '', activeIdx = -1, hudTimer = null;
 var standbyDaily = null;
+var standbyDailyDate = '';
+var lastStateSeq = -1;
 var wakeSentinel = null, wakeOn = false;
 var dimLevel = Number(localStorage.getItem('roon_disp_dim') || 0);
 var fontScaleLevel = Number(localStorage.getItem('roon_disp_font_scale') || 0);
 var _instCueSig = '';
 var toastTimer = null;
+
+function localDateKey(d) {
+  var dt = d || new Date();
+  var m = dt.getMonth() + 1;
+  var day = dt.getDate();
+  return dt.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
 
 function showToast(msg) {
   var el = $('dispToast');
@@ -535,6 +633,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(function() { el.classList.remove('show'); }, 2800);
 }
+
 function showHUD() {
   $('hud').classList.add('visible');
   clearTimeout(hudTimer);
@@ -557,7 +656,8 @@ showHUD();
 function applyArtStyle() {
   $('classicArt').style.display = vinylMode ? 'none' : 'block';
   $('vinylWrap').style.display = vinylMode ? 'block' : 'none';
-  $('btnStyle').textContent = vinylMode ? '🖼️ 封面' : '💿 黑胶';
+  var isEn = document.documentElement.lang === 'en';
+  if ($('btnStyleLbl')) $('btnStyleLbl').textContent = vinylMode ? (isEn ? 'Cover Mode' : '切换封面') : (isEn ? 'Vinyl Mode' : '切换黑胶');
 }
 function toggleArtStyle() {
   vinylMode = !vinylMode;
@@ -597,7 +697,7 @@ function toggleWake() {
   $('btnWake').classList.toggle('active', wakeOn);
   if (wakeOn) {
     requestWakeInternal().then(function(ok) {
-      showToast(ok ? '☀️ 已开启常亮防休眠' : '☀️ 已启用防烧屏微移（旧 iPad 请在系统设置→自动锁定选「永不」）');
+      showToast(ok ? '已开启常亮防休眠' : '已启用防烧屏微移（iOS 12 旧 iPad 请在系统设置→自动锁定选「永不」）');
     });
   } else {
     if (wakeSentinel) { try { wakeSentinel.release(); } catch (e) {} wakeSentinel = null; }
@@ -606,11 +706,14 @@ function toggleWake() {
 }
 function applyDim() {
   var ops = [0, 0.30, 0.54, 0.72];
-  var labels = ['🌙 亮度：明亮', '🌙 亮度：柔和', '🌙 亮度：深夜', '🌙 亮度：极暗'];
+  var isEn = document.documentElement.lang === 'en';
+  var labels = isEn
+    ? ['Brightness: High', 'Brightness: Soft', 'Brightness: Night', 'Brightness: Ultra Dark']
+    : ['亮度：明亮', '亮度：柔和', '亮度：深夜', '亮度：极暗'];
   var lv = dimLevel % 4;
   $('dimOverlay').style.opacity = String(ops[lv]);
   $('btnDim').classList.toggle('active', lv > 0);
-  $('btnDim').textContent = labels[lv];
+  if ($('btnDimLbl')) $('btnDimLbl').textContent = labels[lv];
 }
 function cycleDim() {
   dimLevel = (dimLevel + 1) % 4;
@@ -619,13 +722,14 @@ function cycleDim() {
 }
 function applyFontScale() {
   var lv = fontScaleLevel % 3;
-  var labels = ['🔤 字号：标准', '🔤 字号：大字远读', '🔤 字号：超大远读'];
+  var isEn = document.documentElement.lang === 'en';
+  var labels = isEn
+    ? ['Font: Normal', 'Font: Large', 'Font: Extra Large']
+    : ['字号：标准', '字号：大字远读', '字号：超大远读'];
   document.documentElement.classList.toggle('disp-sz-lg', lv === 1);
   document.documentElement.classList.toggle('disp-sz-xl', lv === 2);
-  if ($('btnFontScale')) {
-    $('btnFontScale').textContent = labels[lv];
-    $('btnFontScale').classList.toggle('active', lv > 0);
-  }
+  if ($('btnFontScaleLbl')) $('btnFontScaleLbl').textContent = labels[lv];
+  if ($('btnFontScale')) $('btnFontScale').classList.toggle('active', lv > 0);
 }
 function cycleFontScale() {
   fontScaleLevel = (fontScaleLevel + 1) % 3;
@@ -637,6 +741,7 @@ applyArtStyle();
 applyDim();
 applyFontScale();
 
+/* Gentle OLED/LCD burn-in pixel-shift every 3 minutes */
 var shiftStep = 0;
 setInterval(function() {
   shiftStep = (shiftStep + 1) % 4;
@@ -648,19 +753,12 @@ setInterval(function() {
 }, 180000);
 
 function getZone() {
-  if (!state || !state.zones || !state.zones.length) return null;
-  var z = null;
-  for (var i = 0; i < state.zones.length; i++) {
-    if (dispZoneId(state.zones[i]) === String(selectedZoneId || '')) { z = state.zones[i]; break; }
+  var zones = state && state.zones || [];
+  if (selectedZoneId) {
+    return zones.find(function(zone) { return dispZoneId(zone) === selectedZoneId; }) || null;
   }
-  if (!z) {
-    for (var j = 0; j < state.zones.length; j++) {
-      if (state.zones[j].state === 'playing') { z = state.zones[j]; break; }
-    }
-    if (!z) z = state.zones[0];
-  }
-  selectedZoneId = dispZoneId(z);
-  return z;
+  return zones.find(function(zone) { return dispZoneId(zone) === state.default_zone_id; }) ||
+    zones.find(function(zone) { return zone.state === 'playing'; }) || zones[0] || null;
 }
 var _dispLyricTimes = [];
 var _dispUserScrollTs = 0;
@@ -710,7 +808,7 @@ function renderDispZonePicker(zones, cur) {
       var selected = !!cur && zid === curId;
       return '<button type="button" class="disp-zone-option" role="option" tabindex="-1" data-zone-id="' + esc(zid) + '" aria-selected="' + String(selected) + '" onclick="selectDispZoneFromPicker(this)">' +
         '<span class="disp-zone-option-label">' + esc(dispZoneName(zone)) + '</span>' +
-        '<span class="disp-zone-option-check" aria-hidden="true">✓</span></button>';
+        '<span class="disp-zone-option-check" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12l4 4L19 6"/></svg></span></button>';
     }).join('') : '<div class="disp-zone-empty" role="option" aria-disabled="true">' + esc(curName) + '</div>';
     _dispZonePickerSignature = signature;
     if (open && activeZoneId) {
@@ -804,7 +902,9 @@ function toggleDispMore(forceOpen) {
   closeDispZonePicker(false);
   if (typeof forceOpen === 'boolean') m.classList.toggle('open', forceOpen);
   else m.classList.toggle('open');
-  if (m.classList.contains('open')) showHUD();
+  var open = m.classList.contains('open');
+  $('btnDispMore').setAttribute('aria-expanded', String(open));
+  if (open) showHUD();
 }
 document.addEventListener('click', function() { toggleDispMore(false); });
 document.addEventListener('click', function(e) {
@@ -822,26 +922,73 @@ function seekToIdx(i) {
   var t = _dispLyricTimes[i];
   if (typeof t === 'number' && !isNaN(t)) seekTo(t);
 }
+function extractErrMsg(payload, fallback) {
+  if (!payload) return fallback;
+  if (typeof payload === 'string') return payload || fallback;
+  if (payload.message) return String(payload.message);
+  var d = payload.detail;
+  if (d === 'zone_unavailable') return document.documentElement.lang === 'en' ? 'Selected output is unavailable' : '指定音区或输出当前不可用';
+  if (typeof d === 'string' && d) return d;
+  if (Array.isArray(d) && d.length) {
+    return d.map(function(item) {
+      if (!item) return '';
+      var loc = Array.isArray(item.loc) ? item.loc.join('.') : '';
+      return loc ? (loc + ': ' + (item.msg || '')) : String(item.msg || item);
+    }).filter(Boolean).join('；') || fallback;
+  }
+  if (d && typeof d === 'object' && d.message) return String(d.message);
+  return fallback;
+}
 function postJson(url, data) {
   return fetch(url, {
     method: 'POST',
     headers: authHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(data || {})
-  }).then(function(r) { return r.json(); }).catch(function() { return {}; });
+  }).then(function(r) {
+    return r.json().catch(function() { return {}; }).then(function(body) {
+      if (!r.ok) {
+        return {
+          ok: false,
+          status: r.status,
+          versions: body && body.versions,
+          message: extractErrMsg(body, '请求失败 (' + r.status + ')')
+        };
+      }
+      return body || {};
+    });
+  }).catch(function(err) {
+    return { ok: false, status: 0, message: (err && err.message) ? ('网络异常：' + err.message) : '网络连接失败' };
+  });
 }
 function ctrl(action) {
   var z = getZone(); if (!z) return;
-  postJson('/api/control', {zone_id: z.zone_id || z.id, action: action}).then(function(result) { if (result && result.ok) pollState(); });
+  postJson('/api/control', {zone_id: z.zone_id, action: action}).then(function(result) {
+    if (result && result.ok) {
+      pollState();
+    } else {
+      showToast(extractErrMsg(result, '播放控制失败'));
+      pollState();
+    }
+  });
 }
 function stepVol(delta) {
   var z = getZone();
   var out0 = z && z.outputs && z.outputs[0];
   if (!out0) return;
-  postJson('/api/volume', {output_id: out0.output_id || out0.id, value: delta, method: 'relative'});
+  postJson('/api/volume', {output_id: out0.output_id, value: delta, method: 'relative'}).then(function(result) {
+    if (!result || result.ok === false) {
+      showToast(extractErrMsg(result, '音量调节失败'));
+      pollState();
+    }
+  });
 }
 function seekTo(sec) {
   var z = getZone(); if (!z) return;
-  postJson('/api/seek', {zone_id: z.zone_id || z.id, seconds: Math.floor(sec)});
+  postJson('/api/seek', {zone_id: z.zone_id, seconds: Math.floor(sec)}).then(function(result) {
+    if (!result || result.ok === false) {
+      showToast(extractErrMsg(result, '进度跳转失败'));
+    }
+  });
 }
 function clickProgress(e) {
   var z = getZone(); var np = z && z.now_playing;
@@ -858,16 +1005,20 @@ function resumeFromClock() {
   else ctrl('play');
 }
 
+/* Load Daily Album for Standby Art Frame */
 function loadStandbyDaily() {
-  fetch('/api/daily_album', { headers: authHeaders({}) }).then(function(r) { return r.json(); }).then(function(d) {
+  var today = localDateKey();
+  fetch('/api/daily_album', {headers: authHeaders({})}).then(function(r) { return r.json(); }).then(function(d) {
     if (!d || !d.album) return;
     standbyDaily = d;
-    $('clkDKicker').textContent = '📖 今日一碟 · ' + (d.theme_name || '每日精选');
+    standbyDailyDate = d.date || today;
+    if ($('clkDKickerTxt')) $('clkDKickerTxt').textContent = '今日一碟 · ' + (d.theme_name || '每日精选');
     $('clkDTitle').textContent = d.display_album || d.album;
     $('clkDArt').textContent = d.artist + (d.year ? ' (' + d.year + ')' : '');
     var spec = d.audio_spec || {};
     $('clkDBadge').textContent = spec.badge || '无损唱片';
     if (d.cover_url) $('clkDCover').src = assetUrl(d.cover_url);
+    else $('clkDCover').removeAttribute('src');
     var sec0 = (d.sections && d.sections[0]) ? d.sections[0].body : (d.tagline || '');
     $('clkDHook').textContent = sec0;
     $('clkDaily').classList.add('ready');
@@ -877,7 +1028,7 @@ function playStandbyDaily() {
   if (!standbyDaily) return;
   var album = standbyDaily;
   var z = getZone();
-  postJson('/api/library/play_album', {zone_id: z ? (z.zone_id || z.id) : null, album: album.album, album_artist: album.artist || '', album_image_key: album.image_key || '', action: 'Play Now'}).then(function(r) {
+  postJson('/api/library/play_album', {zone_id: z ? z.zone_id : (selectedZoneId || null), album: album.album, album_artist: album.album_artist || '', album_release_key: album.release_key || '', album_image_key: album.image_key || '', action: 'Play Now'}).then(function(r) {
     if (r && r.ok) {
       forceClock = false;
       $('btnClock').classList.remove('active');
@@ -894,35 +1045,53 @@ function playStandbyDaily() {
   });
 }
 
+/* Resilient WebSocket + HTTP Polling Fallback (100% iOS 12.5.8 safe!) */
 var wsSock = null;
-function applyState(d) {
+var pollReqSerial = 0;
+var lastWsAppliedAt = 0;
+function applyState(d, source, reqStartedAt) {
   if (!d) return;
+  if (d.state_seq !== undefined && d.state_seq !== null) {
+    var seq = Number(d.state_seq);
+    if (!isNaN(seq)) {
+      if (seq <= lastStateSeq) return;
+      lastStateSeq = seq;
+    }
+  } else if (source === 'http' && reqStartedAt && lastWsAppliedAt > reqStartedAt) {
+    return;
+  }
+  if (source === 'ws') lastWsAppliedAt = performance.now();
   state = d;
   lastStateTs = performance.now();
   lastSyncWallTs = Date.now();
   render();
 }
 function pollState() {
-  fetch('/api/state', { headers: authHeaders({}) }).then(function(r) {
+  var mySerial = ++pollReqSerial;
+  var startedAt = performance.now();
+  fetch('/api/state', {headers: authHeaders({})}).then(function(r) {
     if (!r.ok) return null;
     return r.json();
-  }).then(applyState).catch(function() {});
+  }).then(function(d) {
+    if (mySerial !== pollReqSerial) return;
+    if (d) applyState(d, 'http', startedAt);
+  }).catch(function() {});
 }
 function connectWS() {
   if (wsSock && (wsSock.readyState === 1 || wsSock.readyState === 0)) return;
   try {
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     var tok = getAuthToken();
-    var wsUrl = proto + '//' + location.host + '/ws' + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
-    var ws = new WebSocket(wsUrl);
+    var ws = new WebSocket(proto + '//' + location.host + '/ws' + (tok ? '?token=' + encodeURIComponent(tok) : ''));
     wsSock = ws;
     ws.onmessage = function(e) {
+      if (wsSock !== ws) return;
       try {
         var m = JSON.parse(e.data);
-        if (m.type === 'state') applyState(m.data);
+        if (m.type === 'state') applyState(m.data, 'ws', 0);
       } catch (err) {}
     };
-    ws.onclose = function() { wsSock = null; setTimeout(connectWS, 2500); };
+    ws.onclose = function() { if (wsSock !== ws) return; wsSock = null; setTimeout(connectWS, 2500); };
     ws.onerror = function() { try { ws.close(); } catch (err) {} };
   } catch (err) {
     wsSock = null;
@@ -938,6 +1107,7 @@ document.addEventListener('visibilitychange', function() {
     pollState();
     if (!wsSock || wsSock.readyState !== 1) connectWS();
     if (wakeOn) requestWakeInternal();
+    if (!standbyDaily || standbyDailyDate !== localDateKey()) loadStandbyDaily();
   }
 });
 
@@ -956,7 +1126,10 @@ function render() {
 
   var np = z && z.now_playing;
   var playing = z && z.state === 'playing';
-  $('btnPP').textContent = playing ? '⏸' : '▶';
+  var ppIcon = $('btnPPIcon');
+  var ppPath = playing ? 'M6 5h4.5v14H6zM13.5 5H18v14h-4.5z' : 'M8 5v14l11-7z';
+  if (ppIcon.getAttribute('d') !== ppPath) ppIcon.setAttribute('d', ppPath);
+  $('btnPP').setAttribute('aria-label', document.documentElement.lang === 'en' ? (playing ? 'Pause' : 'Play') : (playing ? '暂停' : '播放'));
   $('vinylDisc').classList.toggle('playing', !!playing);
   $('tonearm').classList.toggle('engaged', !!playing);
 
@@ -965,7 +1138,9 @@ function render() {
 
   var showClock = forceClock || !np || (!playing && pausedSince && (Date.now() - pausedSince > 25000));
   document.body.classList.toggle('standby', !!showClock);
-  $('clkAction').textContent = playing ? '返回播放页' : '继续播放 ▶';
+  $('clkAction').innerHTML = playing
+    ? '<span>返回播放页</span>'
+    : '<span>继续播放</span><svg class="disp-ico-after" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-play"/></svg>';
   if (np && np.image_key) {
     var imgUrl = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=800');
     if ($('coverMain').dataset.src !== imgUrl) {
@@ -973,6 +1148,7 @@ function render() {
       $('coverMain').src = imgUrl;
       $('coverVinyl').src = imgUrl;
       $('clkImg').src = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=160');
+      $('clkImg').style.display = '';
       $('bgGlow').style.backgroundImage = 'url("' + imgUrl + '")';
       $('bgGlow').classList.add('on');
     }
@@ -982,6 +1158,8 @@ function render() {
     $('coverMain').dataset.src = '';
     $('coverMain').removeAttribute('src');
     $('coverVinyl').removeAttribute('src');
+    $('clkImg').removeAttribute('src');
+    $('clkImg').style.display = 'none';
     $('bgGlow').style.backgroundImage = '';
     $('bgGlow').classList.remove('on');
     if (np && np.title) {
@@ -1015,11 +1193,21 @@ function render() {
 
   var lyr = z.lyrics;
   var hasLines = !!(lyr && lyr.lines && lyr.lines.length);
+  // Keep the two-column stage for instrumental/classical tracks so unique cues and queue context remain visible.
   $('stage').classList.toggle('center-mode', false);
 
   var firstTxt = (hasLines && lyr.lines[0] && lyr.lines[0].text) ? lyr.lines[0].text.slice(0, 18) : '';
-  var nextSig = (z.queue && z.queue[0] && z.queue[0].title) ? z.queue[0].title.slice(0, 20) : '';
-  var sig = np.title + '|' + (np.artist || '') + '|' + (np.album || '') + '|' + (lyr ? lyr.synced : '') + '|' + (hasLines ? lyr.lines.length : 0) + '|' + firstTxt + '|' + nextSig;
+  var upcoming = upcomingQueue(z.queue, np);
+  var upList = upcoming.slice(0, 3);
+  var nextSig = JSON.stringify([upcoming.length, upList.map(function(it) {
+    return [it.queue_item_id, it.title, it.artist, it.album, it.image_key, it.length];
+  })]);
+  var translations = hasLines ? lyr.lines.filter(function(line) { return line.trans; }) : [];
+  var transCount = translations.length;
+  var firstTrans = transCount ? translations[0].trans : '';
+  var sig = JSON.stringify([np.title, np.artist, np.album, lyr && lyr.synced, hasLines ? lyr.lines.length : 0,
+    firstTxt, nextSig, lyr && lyr.original_hash, lyr && lyr.translated, lyr && lyr.selection_revision,
+    transCount, firstTrans]);
   if (sig !== lastLyrSig) {
     lastLyrSig = sig;
     activeIdx = -1;
@@ -1036,21 +1224,21 @@ function render() {
         }).join('');
       }
     } else {
-      var upList = (z.queue || []).slice(0, 3);
       var upHtml = upList.length ? (
-        '<div class="inst-upnext"><div class="inst-up-lbl">接下来播放</div>' +
+        '<div class="inst-upnext"><div class="inst-up-lbl">' + (document.documentElement.lang === 'en' ? 'Queue' : '播放队列') + ' (' + upcoming.length + ')</div>' +
         upList.map(function(it, idx) {
           return '<div class="inst-up-row">' + (idx + 1) + '. ' + esc(it.title) + (it.artist ? ' — ' + esc(it.artist) : '') + '</div>';
         }).join('') + '</div>'
       ) : '';
       $('dLyrics').innerHTML =
         '<div class="inst-card">' +
-          '<div class="inst-kicker">' + (np.length ? '器乐 · 无词静听' : '在线直播电台') + '</div>' +
+          '<div class="inst-kicker">' + (np.length ? '暂未找到歌词' : '在线直播电台') + '</div>' +
           '<div id="instCueSlot"></div>' +
           upHtml +
         '</div>';
       if (np.length) fetchInstrumentalCue(np);
     }
+    if (hasLines && lyr.synced) requestAnimationFrame(tick);
   }
 }
 
@@ -1059,7 +1247,7 @@ function fetchInstrumentalCue(np) {
   if (!sig) return;
   _instCueSig = sig;
   var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '');
-  fetch('/api/display/instrumental_cue' + qs, { headers: authHeaders({}) })
+  fetch('/api/display/instrumental_cue' + qs, {headers: authHeaders({})})
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (_instCueSig !== sig) return;
@@ -1087,6 +1275,10 @@ function tick() {
   $('clkTime').textContent = tStr;
   $('miniClock').textContent = tStr;
   $('clkDate').textContent = now.getFullYear() + '年' + (now.getMonth()+1) + '月' + now.getDate() + '日 星期' + WEEK[now.getDay()];
+  if (standbyDailyDate && standbyDailyDate !== localDateKey(now)) {
+    standbyDailyDate = localDateKey(now);
+    loadStandbyDaily();
+  }
 
   var z = getZone();
   if (!z) return;
@@ -1112,11 +1304,7 @@ function tick() {
   if (lyr && lyr.lines && lyr.lines.length) {
     var box = $('dLyrics');
     if (lyr.synced) {
-      var t = pos + 0.25;
-      var idx = -1;
-      for (var i = 0; i < lyr.lines.length; i++) {
-        if (lyr.lines[i].t <= t) idx = i; else break;
-      }
+      var idx = syncedLyricIndex(lyr.lines, pos, z.state === 'playing');
       if (idx !== activeIdx) {
         var isFirstJump = (activeIdx === -1);
         activeIdx = idx;
@@ -1137,6 +1325,15 @@ function tick() {
     }
   }
 }
+function applyDisplayTheme() {
+  var theme = 'dark';
+  try {
+    var query = /[?&]theme=(light|dark)\b/i.exec(location.search || '');
+    var saved = query ? query[1].toLowerCase() : localStorage.getItem('roon_theme_pref');
+    if (saved === 'light') theme = 'light';
+  } catch (e) {}
+  document.documentElement.setAttribute('data-theme', theme);
+}
 function applyDisplayLang() {
   var lang = 'en';
   try {
@@ -1149,23 +1346,29 @@ function applyDisplayLang() {
   document.documentElement.lang = 'en';
   document.title = 'Roon Companion · Vinyl Display';
   var map = {
-    '更多 ▾': 'More ▾',
     '上一首': 'Previous',
     '下一首': 'Next',
-    '💿 切换黑胶 / 封面': '💿 Vinyl / Cover Mode',
-    '🔤 字号：标准': '🔤 Font: Normal',
-    '☀️ 常亮': '☀️ Keep Awake',
-    '🌙 亮度：明亮': '🌙 Brightness: High',
-    '🕒 待机时钟': '🕒 Standby Clock',
+    '切换黑胶 / 封面': 'Vinyl / Cover Mode',
+    '切换封面': 'Cover Mode',
+    '切换黑胶': 'Vinyl Mode',
+    '字号：标准': 'Font: Normal',
+    '常亮': 'Keep Awake',
+    '亮度：明亮': 'Brightness: High',
+    '待机时钟': 'Standby Clock',
     '全屏切换': 'Fullscreen',
     '返回控制台': 'Back to Remote',
-    '▶ 立即整张播放今日一碟': '▶ Play Daily Album Now'
+    '立即整张播放今日一碟': 'Play Daily Album Now'
   };
-  var nodes = document.querySelectorAll('#btnDispMore, #dispMoreMenu button, #dispMoreMenu span, #dispMoreMenu a, .clk-d-btn');
+  $('btnDispMore').title = 'More actions';
+  $('btnDispMore').setAttribute('aria-label', 'More actions');
+  var nodes = document.querySelectorAll('#dispMoreMenu span, #clkDBtnTxt');
   for (var i = 0; i < nodes.length; i++) {
     var t = (nodes[i].textContent || '').trim();
-    if (map[t]) nodes[i].textContent = map[t];
+    if (!nodes[i].firstElementChild && map[t]) nodes[i].textContent = map[t];
   }
+  applyArtStyle();
+  applyDim();
+  applyFontScale();
   var zoneToggle = $('dispZoneToggle');
   var zoneMenu = $('dispZoneMenu');
   if (zoneToggle) {
@@ -1175,7 +1378,9 @@ function applyDisplayLang() {
   }
   if (zoneMenu) zoneMenu.setAttribute('aria-label', 'Choose playback output');
 }
+applyDisplayTheme();
 applyDisplayLang();
+window.addEventListener('storage', applyDisplayTheme);
 setInterval(tick, 200);
 pollState();
 connectWS();

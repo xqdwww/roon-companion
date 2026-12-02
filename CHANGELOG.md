@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.0 · 2026-12-02
+
+### Playback and library
+
+- Apply the global volume ceiling to browser controls, changes from Roon, and sleep-timer recovery. Ask users to reselect a room if their chosen room or output goes offline.
+- Keep the remote and vinyl display in sync. Remove the current track from the upcoming queue while preserving intentional repeats.
+- Keep track and edition details in listening history and Daily Album. Show recording durations in search and use the same act number for Chinese and English classical queries.
+- Count only time spent playing in new listening records. Keep favorites-based ranking separate from actual play counts.
+- Open Unicode PDF booklet names correctly.
+
+### Lyrics and saved listening
+
+- Preview lyric candidates, apply corrections, adjust timing, and restore the original. Bilingual translations appear as soon as the configured AI service finishes.
+- Save supported audio tag edits and playlist updates atomically, with backups for recovery.
+- Save and resume listening positions. View Companion hearts, Concert Hall plans, and Roon playlists together in Mine.
+- Preview and validate radio selections before playback. Choose Play Now, Queue, or Add Next. Lossless filters show only releases with confirmed lossless tracks.
+
+### Display and Concert Hall
+
+- Refresh the monochrome icons, search, queue, radio, and album layouts across mobile and tablet sizes.
+- Keep the display artwork current as tracks change and reload Daily Album at midnight.
+- Cache Concert Hall availability, pause polling when the Hall is hidden, and show a local listening guide when AI is unavailable.
+
 ## 1.0.0 · 2026-11-30
 
 First tagged release for the self-hosted Roon web remote.

@@ -2,34 +2,29 @@ import json
 import os
 import random
 import re
-import threading
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
 
+from .file_transactions import edit_library_file
 from .lyrics_db import T2S
 
 ALLOWED_ZONES = ("Library", "Classical", "Jazz", "Soundtrack")
 STREAM_AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".wav", ".alac", ".aac", ".aiff", ".ogg"}
 
-_tag_utils = None
+def publish_playlist(music_root, state_dir, path, lines):
+    content = ("\n".join(lines) + "\n").encode("utf-8")
+    if any("\r" in line or "\n" in line for line in lines):
+        raise ValueError("Playlist paths cannot contain line breaks")
 
+    def write(stage):
+        stage.truncate(0)
+        stage.write(content)
 
-def _log_playlist_op(action: str, path: str, extra: dict | None = None):
-    if not _tag_utils:
-        return
-    try:
-        entry = {
-            "phase": "native_radio_playlists",
-            "action": action,
-            "path": path,
-            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        if extra:
-            entry.update(extra)
-        _tag_utils.log_op(entry)
-    except Exception:
-        pass
+    return edit_library_file(music_root, state_dir, path, write)
+
 
 # Clean up any legacy filenames when upgrading station roster so Roon never shows duplicates
 LEGACY_M3U_FILES = [
@@ -224,6 +219,7 @@ class NativeRadioManager:
         self.album_to_genres = {}                   # norm_album_title -> [genres]
         self.rotation_history = self._load_history()  # station_id -> [recent track/album keys oldest..newest]
         self.playlist_signatures = self._load_signatures()
+        self._refresh_lock = Lock()
         self._rebuild_reverse_map()
 
     def _load_signatures(self) -> dict:
@@ -494,11 +490,7 @@ class NativeRadioManager:
         for z, fn in LEGACY_M3U_FILES:
             p = os.path.join(self.music_root, z, fn)
             if os.path.isfile(p):
-                try:
-                    _log_playlist_op("delete_legacy_m3u8", p, {"zone": z})
-                    os.remove(p)
-                except Exception:
-                    pass
+                edit_library_file(self.music_root, self.state_dir, p, None)
 
     def full_sync_and_refresh(self) -> dict:
         """Full new-album-aware pipeline: refresh Roon cache + re-scan local paths + rebuild 11 M3U8s."""
@@ -529,7 +521,7 @@ class NativeRadioManager:
         # Build list of (zone_name, zone_root, top_entry_path) for parallel walk
         tasks = []
         zone_scan_ok = {z: False for z in ALLOWED_ZONES}
-        for z in ALLOWED_ZONES:
+        for z in ("musicfinal", "爵士", "古典", "原声"):
             zp = os.path.join(self.music_root, z)
             if not os.path.isdir(zp):
                 continue
@@ -591,7 +583,7 @@ class NativeRadioManager:
 
         # Per-zone safety guard: prune dead rows ONLY inside zones that scanned cleanly with > 0 live files!
         dead_paths = []
-        for z in ALLOWED_ZONES:
+        for z in ("musicfinal", "爵士", "古典", "原声"):
             if zone_scan_ok[z] and len(live_by_zone[z]) > 0:
                 dead_paths.extend(existing_by_zone[z] - live_by_zone[z])
 
@@ -611,11 +603,14 @@ class NativeRadioManager:
         return len(new_rows) + len(dead_paths)
 
     def generate_all_playlists(self, force_genre_sync: bool = False) -> dict:
+        with self._refresh_lock:
+            return self._generate_all_playlists(force_genre_sync)
+
+    def _generate_all_playlists(self, force_genre_sync: bool) -> dict:
         """Generate all 11 library-tailored native Roon M3U8 radio playlists!"""
         if not bool(self.music_root and os.path.isdir(self.music_root)):
             return {"ok": False, "error": "NAS 未挂载"}
         t0 = time.time()
-        self._cleanup_legacy_playlists()
 
         needed_g = []
         for st in NATIVE_STATIONS:
@@ -726,7 +721,8 @@ class NativeRadioManager:
             for r in c.execute("SELECT path, title, album FROM tracks_index").fetchall():
                 path_meta[r["path"]] = (_norm(r["title"] or ""), _norm(r["album"] or ""))
 
-        new_sigs = {}
+        new_sigs = dict(self.playlist_signatures)
+        new_history = dict(self.rotation_history)
         summary = []
         for st in NATIVE_STATIONS:
             sid = st["id"]
@@ -1029,25 +1025,24 @@ class NativeRadioManager:
                 new_ratio = round(sum(1 for d in chosen_album_dirs if d not in cooldown_set) / max(1, len(chosen_album_dirs)) * 100)
                 hist_cap = max(len(chosen_album_dirs) * 3, int(matched_cnt * 0.75))
                 merged = [d for d in prev_hist if d not in set(chosen_album_dirs)] + chosen_album_dirs
-                self.rotation_history[sid] = merged[-hist_cap:]
+                new_history[sid] = merged[-hist_cap:]
             else:
                 new_ratio = round(sum(1 for f in chosen_files if f not in cooldown_set) / max(1, len(chosen_files)) * 100)
                 total_pool_tracks = max(len(chosen_files), pool_track_count)
                 hist_cap = min(max(len(chosen_files) * 5, 320), max(len(chosen_files), int(total_pool_tracks * 0.75)))
                 cset = set(chosen_files)
                 merged = [f for f in prev_hist if f not in cset] + chosen_files
-                self.rotation_history[sid] = merged[-hist_cap:]
+                new_history[sid] = merged[-hist_cap:]
 
             m3u_path = os.path.join(zroot, st["filename"])
             lines = ["#EXTM3U"]
             for fp in chosen_files:
                 rel = os.path.relpath(fp, zroot).replace(os.sep, "/")
                 lines.append(rel)
-            tmp_path = f"{m3u_path}.tmp.{os.getpid()}.{threading.get_ident()}"
-            with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("\n".join(lines) + "\n")
-            _log_playlist_op("write_radio_m3u8", m3u_path, {"station_id": st["id"], "zone": z, "tracks": len(chosen_files)})
-            os.replace(tmp_path, m3u_path)
+            try:
+                publish_playlist(self.music_root, self.state_dir, Path(m3u_path), lines)
+            except (OSError, ValueError):
+                return {"ok": False, "error": "Playlist could not be saved", "stations": summary}
             summary.append({
                 "id": st["id"],
                 "name": os.path.splitext(st["filename"])[0],
@@ -1058,7 +1053,13 @@ class NativeRadioManager:
                 "path": m3u_path,
             })
 
+        try:
+            self._cleanup_legacy_playlists()
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Legacy playlist could not be archived", "stations": summary}
+
         self.playlist_signatures = new_sigs
+        self.rotation_history = new_history
         self._save_signatures()
         self._save_history()
         result = {

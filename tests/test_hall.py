@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from roon_companion.hall import create_hall_router
+from roon_companion.hall import _HallUserState, _normalize_chinese_act, create_hall_router
 
 
 def _write_catalogue(path: Path) -> None:
@@ -133,3 +134,93 @@ def test_index_is_static_and_uses_text_content_for_catalogue_values(
         in response.text
     )
     assert 'value="default"' not in response.text
+
+
+def test_v110_guide_fallback_normalizes_chinese_act_and_caches_availability(
+    tmp_path: Path,
+) -> None:
+    catalogue_path = tmp_path / "catalogue.json"
+    catalogue_path.write_text(
+        json.dumps(
+            {
+                "albums": [
+                    {
+                        "id": "opera-1",
+                        "title": "A safe opera",
+                        "artist": "Synthetic Artist",
+                        "genre": "Classical",
+                        "year": 2020,
+                        "tracks": [
+                            {"title": "Act II: Finale", "duration_seconds": 123},
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    availability_calls: list[tuple[str, ...]] = []
+
+    def confirm(*args: str) -> bool:
+        availability_calls.append(args)
+        return True
+
+    app = FastAPI()
+    app.include_router(
+        create_hall_router(
+            catalogue_path,
+            lambda _album_id, _zone_id: True,
+            availability_checker=confirm,
+        )
+    )
+
+    assert _normalize_chinese_act("Act II: Finale") == "第二幕: Finale"
+    assert _normalize_chinese_act("Entr'acte III") == "第三幕间奏曲"
+    with TestClient(app) as client:
+        catalogue = client.get("/hall-app/api/catalogue")
+        first = client.get("/hall-app/api/availability", params={"album_id": "opera-1"})
+        second = client.get("/hall-app/api/availability", params={"album_id": "opera-1"})
+        enriched = client.get(
+            "/hall-app/api/catalogue",
+            params={"include_availability": "true", "album_id": "opera-1"},
+        )
+        guide = client.post("/hall-app/api/ai/guide", json={"album_id": "opera-1"})
+
+    assert catalogue.json()["albums"][0]["tracks"][0]["title"] == "第二幕: Finale"
+    assert first.json()["albums"] == [
+        {"id": "opera-1", "available": True, "cached": False, "reason": ""}
+    ]
+    assert second.json()["albums"][0]["cached"] is True
+    assert enriched.json()["albums"][0]["available"] is True
+    assert len(availability_calls) == 1
+    assert guide.status_code == 200
+    assert guide.json()["source"] == "local"
+    assert "第二幕" in guide.json()["guide"]
+
+
+def test_user_state_publishes_memory_only_after_atomic_disk_write(tmp_path: Path) -> None:
+    state_path = tmp_path / "hall-user-state.json"
+    state = _HallUserState(state_path)
+    assert state.update_preferences({"theme": "light"}) == {"preferences": {"theme": "light"}}
+    assert json.loads(state_path.read_text(encoding="utf-8"))["preferences"]["theme"] == "light"
+
+    def fail_save(_candidate: object) -> None:
+        raise OSError("disk full")
+
+    state._save_locked = fail_save  # type: ignore[method-assign]
+    with pytest.raises(OSError):
+        state.update_preferences({"theme": "dark"})
+    assert state.snapshot()["preferences"] == {"theme": "light"}
+
+
+def test_index_pauses_status_polling_and_has_ios12_clearance_fallback(tmp_path: Path) -> None:
+    catalogue_path = tmp_path / "catalogue.json"
+    _write_catalogue(catalogue_path)
+    with _client_for(catalogue_path, []) as client:
+        html = client.get("/hall-app/").text
+
+    assert 'ev.origin !== window.location.origin' in html
+    assert 'data.type === "companion-hall-active"' in html
+    assert "document.hidden" in html
+    assert "@supports not (gap: 1px)" in html
+    assert "padding-bottom: 5.5rem" in html

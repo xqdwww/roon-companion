@@ -40,7 +40,7 @@ def norm_key(s: str) -> str:
 def strip_track_prefix(title: str) -> str:
     """Strip Roon browse track-number prefix ('1. ', '1-2 ', '2-04. ') without mangling numeric titles ('21 Guns')."""
     s = str(title or "").strip()
-    cleaned = re.sub(r"^\s*(?:\d{1,2}\s*-\s*\d{1,3}\.?|\d{1,3}\.)\s+", "", s).strip()
+    cleaned = re.sub(r"^\s*(?:[A-Za-z]\d{1,3}[.)-]?|\d{1,2}\s*-\s*\d{1,3}\.?|\d{1,3}\.)\s+", "", s).strip()
     return cleaned or s
 
 
@@ -211,6 +211,7 @@ class CompanionDB:
         self.indexing = False
         self.indexed_count = 0
         self.settings_getter = None
+        self.lyric_editor = None
         self._init_db()
 
     def _conn(self):
@@ -343,6 +344,14 @@ class CompanionDB:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(tracks_index)").fetchall()}
             if "duration_sec" not in cols:
                 c.execute("ALTER TABLE tracks_index ADD COLUMN duration_sec INTEGER DEFAULT 0")
+            history_columns = {r["name"] for r in c.execute("PRAGMA table_info(play_history)")}
+            for field, ddl in (
+                ("album_artist", "TEXT DEFAULT ''"), ("release_key", "TEXT DEFAULT ''"),
+                ("play_track", "TEXT DEFAULT ''"), ("is_radio", "INTEGER DEFAULT 0"),
+                ("listened_sec", "INTEGER"),
+            ):
+                if field not in history_columns:
+                    c.execute(f"ALTER TABLE play_history ADD COLUMN {field} {ddl}")
             row = c.execute("SELECT COUNT(*) AS n FROM tracks_index").fetchone()
             self.indexed_count = row["n"] if row else 0
 
@@ -723,25 +732,36 @@ class CompanionDB:
         return tracks
 
     # --- Play History ---
-    def record_play(self, zone: str, title: str, artist: str, album: str, duration: int, image_key: str):
+    def record_play(self, zone: str, title: str, artist: str, album: str, duration: int, image_key: str,
+                    *, album_artist="", release_key="", play_track="", is_radio=False, listened_sec=None):
         if not title:
             return
         now = int(time.time())
         with self._lock, self._conn() as c:
             last = c.execute(
-                "SELECT title, artist, played_at FROM play_history WHERE zone=? ORDER BY id DESC LIMIT 1",
+                "SELECT title, artist, album, image_key, played_at FROM play_history WHERE zone=? ORDER BY id DESC LIMIT 1",
                 (zone,),
             ).fetchone()
-            if last and last["title"] == title and last["artist"] == artist and (now - last["played_at"]) < 120:
+            if listened_sec is None and last and (last["title"], last["artist"], last["album"], last["image_key"]) == (
+                title, artist, album, image_key
+            ) and (now - last["played_at"]) < 120:
                 return
-            c.execute(
-                "INSERT INTO play_history(played_at, zone, title, artist, album, duration, image_key) VALUES(?,?,?,?,?,?,?)",
-                (now, zone, title, artist, album, int(duration or 0), image_key or ""),
-            )
+            return c.execute(
+                """INSERT INTO play_history
+                   (played_at, zone, title, artist, album, duration, image_key, album_artist,
+                    release_key, play_track, is_radio, listened_sec)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (now, zone, title, artist, album, int(duration or 0), image_key or "",
+                 album_artist, release_key, play_track, int(is_radio), listened_sec),
+            ).lastrowid
+
+    def update_play_duration(self, play_id, seconds):
+        with self._lock, closing(self._conn()) as c, c:
+            c.execute("UPDATE play_history SET listened_sec=? WHERE id=?", (seconds, play_id))
 
     def get_stats(self):
         with self._lock, self._conn() as c:
-            tot = c.execute("SELECT COUNT(*) AS n, COALESCE(SUM(duration),0) AS sec FROM play_history").fetchone()
+            tot = c.execute("SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(listened_sec, duration)),0) AS sec FROM play_history").fetchone()
             day_ago = int(time.time()) - 86400
             today = c.execute("SELECT COUNT(*) AS n FROM play_history WHERE played_at >= ?", (day_ago,)).fetchone()
             recent = [dict(r) for r in c.execute(
@@ -964,29 +984,72 @@ class CompanionDB:
 
     # --- Synced Lyrics Lookup ---
     def find_lyrics(self, title: str, artist: str = "", album: str = ""):
+        if self.lyric_editor:
+            return self.lyric_editor.enrich((title, artist, album))
+        return self._find_original_lyrics(title, artist, album)
+
+    def _lyrics_cache_key(self, title, artist, album):
+        return json.dumps([unicodedata.normalize("NFKC", x or "").strip().casefold()
+                           for x in (title, artist, album)], ensure_ascii=False, separators=(",", ":"))
+
+    def clear_recording_lyrics_cache(self, title, artist, album):
+        with self._lock, closing(self._conn()) as c, c:
+            c.execute("DELETE FROM track_lyrics_cache WHERE cache_key IN (?, ?)", (
+                self._lyrics_cache_key(title, artist, album),
+                "|".join(map(norm_key, (title, artist, album))),
+            ))
+
+    def _find_original_lyrics(self, title: str, artist: str = "", album: str = ""):
         nt = norm_key(title)
         na = norm_key(artist)
         nal = norm_key(album)
         if not nt:
             return {"synced": False, "lines": [], "source": None}
-        ck = f"{nt}|{na}|{nal}"
+        ck = self._lyrics_cache_key(title, artist, album)
+        legacy = f"{nt}|{na}|{nal}"
 
         # Fast SSD cache check (instant 0.2ms on 2nd/3rd replay & immune to NAS SMB lag!)
         try:
-            with self._lock, self._conn() as c:
-                crow = c.execute(
-                    "SELECT synced, source, lines_json, file_path, file_mtime FROM track_lyrics_cache WHERE cache_key=?",
-                    (ck,),
-                ).fetchone()
+            query = "SELECT * FROM track_lyrics_cache WHERE cache_key=?"
+            with self._lock, closing(self._conn()) as c, c:
+                crow = c.execute(query, (ck,)).fetchone()
+                old = c.execute(query, (legacy,)).fetchone() if crow is None else None
+                indexed = c.execute(
+                    "SELECT norm_title, norm_artist, norm_album FROM tracks_index WHERE path=?",
+                    (old["file_path"],),
+                ).fetchone() if old else None
+            if old:
+                path = old["file_path"]
+                verified = bool(indexed and tuple(indexed) == (nt, na, nal) and na and nal and path
+                                and "在线" not in (old["source"] or ""))
+                if verified:
+                    try:
+                        verified = (
+                            abs(os.path.getmtime(path) - float(old["file_mtime"] or 0)) <= 1.0
+                            and parse_lrc(extract_lyrics_from_file(path))["lines"] == json.loads(old["lines_json"])
+                        )
+                    except (OSError, ValueError):
+                        verified = False
+                with self._lock, closing(self._conn()) as c, c:
+                    removed = c.execute("DELETE FROM track_lyrics_cache WHERE cache_key=? AND updated_at IS ?",
+                                        (legacy, old["updated_at"])).rowcount
+                    if verified and removed:
+                        c.execute(
+                            """INSERT OR IGNORE INTO track_lyrics_cache
+                               (cache_key, synced, source, lines_json, file_path, file_mtime, updated_at)
+                               VALUES (?,?,?,?,?,?,?)""",
+                            (ck, old["synced"], old["source"], old["lines_json"], path,
+                             old["file_mtime"], old["updated_at"]),
+                        )
+                        crow = c.execute(query, (ck,)).fetchone()
             if crow:
                 fp_c = crow["file_path"] or ""
                 stale = False
-                if fp_c and os.path.isfile(fp_c):
+                if fp_c:
                     try:
-                        if abs(os.path.getmtime(fp_c) - float(crow["file_mtime"] or 0)) > 1.0:
-                            stale = True
-                    except Exception:
-                        pass
+                        stale = abs(os.path.getmtime(fp_c) - float(crow["file_mtime"] or 0)) > 1.0
+                    except OSError:
+                        stale = True
                 if not stale:
                     lines_loaded = json.loads(crow["lines_json"] or "[]")
                     if lines_loaded:
@@ -1129,14 +1192,14 @@ class CompanionDB:
             # Tier 1: exact norm_title matches (guaranteed inclusion before any substring cap)
             ph = ",".join("?" for _ in active_nqs)
             rows.extend(c.execute(
-                f"SELECT title, artist, album, genre, norm_title, norm_artist, norm_album "
+                f"SELECT title, artist, album, genre, norm_title, norm_artist, norm_album, path, duration_sec "
                 f"FROM tracks_index WHERE norm_title IN ({ph}) LIMIT 120",
                 active_nqs,
             ).fetchall())
             # Tier 2: prefix title matches
             pref_conds = " OR ".join("norm_title LIKE ?" for _ in active_nqs)
             rows.extend(c.execute(
-                f"SELECT title, artist, album, genre, norm_title, norm_artist, norm_album "
+                f"SELECT title, artist, album, genre, norm_title, norm_artist, norm_album, path, duration_sec "
                 f"FROM tracks_index WHERE {pref_conds} LIMIT 160",
                 [f"{nq}%" for nq in active_nqs],
             ).fetchall())

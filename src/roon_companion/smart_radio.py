@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import os
@@ -5,14 +6,48 @@ import random
 import re
 import time
 import unicodedata
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
 
 from mutagen.dsf import DSF
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
+from .bridge import _cached_release_row
+from .file_transactions import atomic_json
 from .lyrics_db import T2S
+
+LOSSLESS_EXTS = {".flac", ".wav", ".aiff", ".aif", ".alac", ".dsf", ".dff", ".ape", ".wv"}
+LOSSY_EXTS = {".mp3", ".aac", ".opus", ".mp2"}
+
+
+def album_directory(path):
+    directory = os.path.dirname(path)
+    if re.fullmatch(r"(?:cd|disc|disk|vol\.?)\s*\d+", os.path.basename(directory), re.I):
+        return os.path.dirname(directory)
+    return directory
+
+
+def album_lossless(paths):
+    formats = set()
+    for path in paths:
+        ext = Path(path).suffix.lower()
+        if ext == ".m4a":
+            try:
+                codec = MP4(path).info.codec
+                ext = ".alac" if codec == "alac" else ".aac" if codec.startswith("mp4a") else ext
+            except (OSError, ValueError):
+                pass
+        formats.add(ext)
+    if formats and formats <= LOSSLESS_EXTS:
+        return "lossless", True
+    if formats & LOSSY_EXTS:
+        return ("mixed" if formats & LOSSLESS_EXTS else "lossy"), False
+    return "unknown", None
+
 
 # Fine-grained affinity graph across the 41 canonical Roon genres (symmetric weights 0..1)
 GENRE_AFFINITY_PAIRS = [
@@ -229,48 +264,56 @@ class SmartRadioEngine:
         base_dir = str(state_dir or os.path.dirname(db.db_path) or ".")
         self.profile_path = os.path.join(base_dir, "album_profiles.json")
         self.profiles = self._load_profiles()  # norm_album -> profile dict
-        self._building = False
+        self._build_lock = Lock()
+
+    @property
+    def needs_profile_refresh(self):
+        return any(
+            p.get("schema_version") != 2 or not {"image_key", "lossless_status", "roon_album"} <= p.keys()
+            for p in self.profiles.values()
+        )
+
+    def refresh_outdated_profiles(self):
+        if self.needs_profile_refresh:
+            self.build_profiles()
 
     def _load_profiles(self) -> dict:
         try:
-            if os.path.isfile(self.profile_path):
-                return json.load(open(self.profile_path, encoding="utf-8"))
-        except Exception:
+            with open(self.profile_path, encoding="utf-8") as stream:
+                profiles = json.load(stream)
+            if isinstance(profiles, dict):
+                return {key: value for key, value in profiles.items() if isinstance(value, dict)}
+        except (OSError, ValueError):
             pass
         return {}
 
-    def _save_profiles(self):
-        try:
-            with open(self.profile_path, "w", encoding="utf-8") as f:
-                json.dump(self.profiles, f, ensure_ascii=False)
-        except Exception:
-            pass
-
     def build_profiles(self, force: bool = False) -> dict:
-        """Build/update rich taste profiles for all ~1,300 albums (incremental — fast!)."""
-        if self._building:
+        """Build or update album profiles from the indexed tracks."""
+        if not self._build_lock.acquire(blocking=False):
             return {"ok": False, "busy": True}
-        self._building = True
         t0 = time.time()
         try:
             # Map Roon live albums cache by normalized title for exact Roon playback titles!
-            roon_by_norm = {}
+            roon_by_norm = defaultdict(list)
             for a in (self.bridge.albums_cache or []):
                 na = _norm(a["title"])
                 if na:
-                    roon_by_norm[na] = a
+                    roon_by_norm[na].append(a)
 
             # Group SQLite tracks by album dir
             with self.db._lock, self.db._conn() as c:
                 rows = c.execute("SELECT title, artist, album, genre, path FROM tracks_index").fetchall()
 
+            if not rows and self.needs_profile_refresh:
+                return {"ok": False, "message": "Library index is not ready"}
+
             alb_dirs = {}
             for r in rows:
                 fp = r["path"]
                 zone = r["genre"] or "Library"
-                dp = os.path.dirname(fp)
-                base = os.path.basename(dp)
-                alb_dir = os.path.dirname(dp) if re.match(r"^(?:cd|disc|disk|vol\.?)\s*\d+", base, re.I) else dp
+                if not fp:
+                    continue
+                alb_dir = album_directory(fp)
                 if alb_dir not in alb_dirs:
                     alb_dirs[alb_dir] = {
                         "zone": zone,
@@ -279,21 +322,28 @@ class SmartRadioEngine:
                         "artist": _nfc(r["artist"] or ""),
                         "sample_title": _nfc(r["title"] or ""),
                         "sample_fp": fp,
-                        "track_count": 1,
+                        "paths": [],
                     }
-                else:
-                    alb_dirs[alb_dir]["track_count"] += 1
+                alb_dirs[alb_dir]["paths"].append(fp)
 
             # Determine which albums need tag reads (incremental: only new or missing year!)
             need_read = []
+            used_keys = set()
             for alb_dir, info in alb_dirs.items():
                 na = _norm(info["album"])
                 nd = _norm(os.path.basename(alb_dir))
                 nd_tail = _norm(os.path.basename(alb_dir).split(" - ", 1)[-1]) if " - " in os.path.basename(alb_dir) else nd
-                roon_hit = roon_by_norm.get(na) or roon_by_norm.get(nd) or roon_by_norm.get(nd_tail)
-                info["roon_title"] = roon_hit["title"] if roon_hit else info["album"]
-                info["roon_artist"] = roon_hit["subtitle"] if (roon_hit and roon_hit.get("subtitle")) else info["artist"]
+                matches = roon_by_norm.get(na) or roon_by_norm.get(nd) or roon_by_norm.get(nd_tail) or []
+                matching_credit = [a for a in matches if _norm(a.get("subtitle")) == _norm(info["artist"])]
+                matches = matching_credit or matches
+                release = _cached_release_row(matches[0]) if len(matches) == 1 else {}
+                info["roon_title"] = release.get("title") or info["album"]
+                info["roon_artist"] = release.get("subtitle") or info["artist"]
+                info["release"] = release
                 key = _norm(info["roon_title"])
+                if key in used_keys:
+                    key += ":" + hashlib.sha256(os.fsencode(alb_dir)).hexdigest()[:16]
+                used_keys.add(key)
                 info["key"] = key
                 existing = self.profiles.get(key)
                 if force or not existing or existing.get("dir") != alb_dir or not existing.get("genres"):
@@ -346,7 +396,16 @@ class SmartRadioEngine:
                 is_live = bool(LIVE_PAT.search(info["roon_title"]) or LIVE_PAT.search(os.path.basename(alb_dir)))
                 c_era = _detect_classical_era(info["roon_artist"], info["roon_title"], comp, alb_dir) if info["zone"] == "古典" else ""
 
+                status, lossless = album_lossless(info["paths"])
+                release = info["release"]
                 new_profiles[key] = {
+                    "schema_version": 2,
+                    "lossless_status": status,
+                    "lossless": lossless,
+                    "roon_album": info["roon_title"],
+                    "album_artist": release.get("subtitle", ""),
+                    "image_key": release.get("image_key", ""),
+                    "release_key": release.get("release_key", ""),
                     "key": key,
                     "roon_title": info["roon_title"],
                     "artist": info["roon_artist"],
@@ -358,17 +417,17 @@ class SmartRadioEngine:
                     "is_live": is_live,
                     "composer": comp,
                     "classical_era": c_era,
-                    "track_count": info["track_count"],
+                    "track_count": len(info["paths"]),
                     "dir": alb_dir,
                 }
 
+            atomic_json(Path(self.profile_path), new_profiles)
             self.profiles = new_profiles
-            self._save_profiles()
             elapsed = round(time.time() - t0, 2)
             print(f"[SmartRadio] Profiles ready: {len(self.profiles)} albums (read {len(need_read)} new) in {elapsed}s", flush=True)
             return {"ok": True, "count": len(self.profiles), "read_new": len(need_read), "elapsed_sec": elapsed}
         finally:
-            self._building = False
+            self._build_lock.release()
 
     def _find_profile(self, album_title: str, artist: str = "") -> dict:
         na = _norm(album_title)

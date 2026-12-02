@@ -13,17 +13,20 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from itertools import count
 from pathlib import Path
 from threading import Thread
 from typing import Optional
+from urllib.parse import quote
 from urllib.request import urlopen
 
 import qrcode
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
@@ -31,10 +34,11 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .ai_client import list_ai_presets, reset_ai_circuit, test_ai_connection
 from .bridge import MOOD_SCENES, BrowseAmbiguity, RoonBridge, group_album_search_results
-from .classical_search import classical_index
+from .classical_search import ClassicalSearchIndex
 from .companion_features import CompanionFeaturesEngine
 from .config import Config, env_locked_settings, load_config
 from .daily_album import DailyAlbumCurator
+from .lyric_editing import LyricConflict, LyricEditor
 from .lyrics_db import CompanionDB, norm_key
 from .music_catalog import (
     build_netease_desktop_orpheus_url,
@@ -43,7 +47,8 @@ from .music_catalog import (
     search_music_catalog,
     test_music_catalog,
 )
-from .radio_playlists import NATIVE_STATIONS, NativeRadioManager
+from .radio_playlists import NATIVE_STATIONS, NativeRadioManager, publish_playlist
+from .recording import fill_track_durations
 from .settings_manager import SettingsManager, SettingsValidationError
 from .smart_radio import SmartRadioEngine
 from .taste_analyzer import TasteAnalyzerEngine
@@ -160,15 +165,47 @@ _PARENT_TO_CHILDREN = {
 
 
 class ControlBody(BaseModel):
-    zone_id: str = Field(min_length=1, max_length=200)
+    zone_id: str = Field(default="", max_length=200)
     action: str
 
 
 class VolumeBody(BaseModel):
-    output_id: str = Field(min_length=1, max_length=200)
+    output_id: str = Field(default="", max_length=200)
     percent: Optional[int] = Field(default=None, ge=0, le=100)
-    value: Optional[float] = None
+    value: Optional[float] = Field(default=None, allow_inf_nan=False)
     method: str = "absolute"
+
+
+class LyricTrack(BaseModel):
+    title: str = Field(min_length=1, max_length=256)
+    artist: str = Field(default="", max_length=256)
+    album: str = Field(default="", max_length=256)
+
+    def identity(self):
+        return self.title.strip(), self.artist.strip(), self.album.strip()
+
+
+class LyricSelection(LyricTrack):
+    selection_revision: int = Field(ge=0)
+    original_hash: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
+
+
+class LyricTiming(LyricSelection):
+    offset_ms: int = Field(strict=True, ge=-300000, le=300000, multiple_of=10)
+
+
+class LyricCorrection(LyricSelection):
+    candidate: str = Field(min_length=1, max_length=80)
+    preview_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_storage: str = Field(default="", pattern=r"^(file|companion)?$")
+
+
+class LyricAssist(LyricTrack):
+    duration: float = Field(default=0, ge=0, allow_inf_nan=False)
+    original_hash: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
+    selection_revision: int | None = Field(default=None, ge=0)
+    recording_title: str = Field(default="", max_length=256)
+    recording_artist: str = Field(default="", max_length=256)
 
 
 def _get_lan_ip(bind: str) -> str:
@@ -265,12 +302,14 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         state_dir_str = ephemeral_dir
 
     db = CompanionDB(db_path, music_root=music_root_str, zones=music_zones)
+    classical_index = ClassicalSearchIndex(cfg.hall_catalogue if cfg.hall_enabled else None)
 
     clients: set[WebSocket] = set()
     main_loop: Optional[asyncio.AbstractEventLoop] = None
     img_cache: dict[str, tuple[bytes, str]] = {}
     native_art_cache: dict[str, tuple[float, str, int]] = {}
     fav_sync_lock = threading.Lock()
+    favorite_sync: dict = db.get_setting("favorite_playlist_sync", {}) or {}
     pwa_icon_cache: list[bytes] = []
 
     async def _safe_send(ws: WebSocket, msg: str) -> None:
@@ -281,10 +320,17 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     state_features = {"hall_enabled": cfg.hall_enabled, "core_configured": bool(cfg.roon_host)}
 
+    fallback_sequence = count(time.time_ns() // 1000)
+
+    def state_payload(st: dict) -> dict:
+        if "state_seq" not in st:
+            st = {**st, "state_seq": next(fallback_sequence)}
+        return {**st, **state_features}
+
     def broadcast_state(st: dict) -> None:
         if not main_loop or not clients:
             return
-        payload = {**st, **state_features}
+        payload = state_payload(st)
         msg = json.dumps({"type": "state", "data": payload}, ensure_ascii=False)
         for ws in list(clients):
             asyncio.run_coroutine_threadsafe(_safe_send(ws, msg), main_loop)
@@ -295,6 +341,11 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             player.db = db
         if player.broadcast_cb is None:
             player.broadcast_cb = broadcast_state
+
+    def require_zone(*hints: str | None, output: bool = False) -> None:
+        resolve = getattr(player, "resolve_output" if output else "resolve_zone_id", None)
+        if resolve and any(hint is not None and hint != "" and (not isinstance(hint, str) or not resolve(hint)) for hint in hints):
+            raise HTTPException(409, "zone_unavailable")
 
     radio_mgr = NativeRadioManager(db, player, music_root=music_root_str, state_dir=state_dir_str)
     smart_radio = SmartRadioEngine(
@@ -345,6 +396,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         legacy_db=db,
     )
     db.settings_getter = settings_mgr.get_effective
+    lyric_editor = db.lyric_editor = LyricEditor(db, state_dir_str, settings_mgr.get_ai)
     daily_curator.settings_getter = settings_mgr.get_effective
     taste_analyzer.settings_getter = settings_mgr.get_effective
 
@@ -362,6 +414,9 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     def _apply_playback_settings_to_runtime() -> None:
         pb = settings_mgr.get_playback()
+        if isinstance(player, RoonBridge):
+            player.default_zone = pb.get("default_zone", cfg.default_zone)
+            player.global_max_volume = min(cfg.max_volume, pb.get("max_volume", cfg.max_volume))
         if hasattr(player, "auto_radio_enabled"):
             player.auto_radio_enabled = bool(pb.get("auto_radio_enabled", True))
         db.set_setting("auto_radio_enabled", bool(pb.get("auto_radio_enabled", True)))
@@ -526,23 +581,13 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 if not os.path.isdir(zdir):
                     continue
                 if rels or os.path.isfile(m3u_path):
-                    tmp = f"{m3u_path}.tmp.{os.getpid()}.{threading.get_ident()}"
                     try:
-                        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-                            fh.write("#EXTM3U\n")
-                            for rp in rels:
-                                fh.write(rp + "\n")
-                        os.replace(tmp, m3u_path)
+                        publish_playlist(music_root_str, state_dir_str, m3u_path, ["#EXTM3U", *rels])
                         if rels:
                             written_zones.append(z)
                             total_matched += len(rels)
-                    except Exception:
+                    except (OSError, ValueError):
                         written_ok = False
-                        try:
-                            if os.path.exists(tmp):
-                                os.unlink(tmp)
-                        except OSError:
-                            pass
             return {
                 "written_ok": written_ok,
                 "synced": written_ok,
@@ -560,6 +605,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             player.start_scheduler()
         if cfg.music_root and cfg.music_root.is_dir():
             db.rebuild_index_background(force=False)
+            if db.indexed_count and smart_radio.needs_profile_refresh:
+                Thread(target=smart_radio.refresh_outdated_profiles, daemon=True).start()
 
         async def _tick_broadcaster():
             try:
@@ -619,8 +666,9 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         return FileResponse(STATIC / "display.html")
 
     @app.get("/static/assets.js", include_in_schema=False)
-    def browser_assets():
-        return FileResponse(STATIC / "assets.js", media_type="text/javascript")
+    @app.get("/static/lyric-timing.js", include_in_schema=False)
+    def browser_assets(req: Request):
+        return FileResponse(STATIC / Path(req.url.path).name, media_type="text/javascript")
 
     @app.get("/static/icon-512.png", include_in_schema=False)
     def pwa_icon():
@@ -667,7 +715,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         await ws.accept()
         clients.add(ws)
         try:
-            init_state = {**player.state(), **state_features}
+            init_state = state_payload(player.state())
             await ws.send_text(json.dumps({"type": "state", "data": init_state}, ensure_ascii=False))
             while True:
                 _ = await ws.receive_text()
@@ -736,7 +784,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     # --- Core State, Info & Transport ---
     @app.get("/api/state")
     def api_state():
-        return {**player.state(), **state_features}
+        return state_payload(player.state())
 
     @app.get("/api/info")
     def api_info():
@@ -783,16 +831,90 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, db.find_lyrics, title, artist, album)
 
+    async def write_lyrics(track, operation, *args):
+        if settings_mgr.settings_readonly or settings_mgr.lan_sensitive_locked:
+            raise HTTPException(403, "Lyric edits are disabled for this connection")
+        identity = track.identity()
+        if not identity[0]:
+            raise HTTPException(422, "A recording title is required")
+        try:
+            result = await asyncio.to_thread(operation, identity, track.selection_revision, *args)
+        except LyricConflict as exc:
+            latest = await asyncio.to_thread(db.find_lyrics, *identity)
+            return JSONResponse({"error": str(exc), "lyrics": latest}, status_code=409)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Lyrics could not be saved or the service is unavailable") from exc
+        if isinstance(player, RoonBridge):
+            player.publish_lyrics(identity, result)
+        return result
+
+    @app.post("/api/lyrics/timing")
+    async def api_lyric_timing(track: LyricTiming):
+        return await write_lyrics(track, lyric_editor.timing, track.original_hash, track.offset_ms)
+
+    @app.post("/api/lyrics/correct")
+    async def api_lyric_correct(track: LyricCorrection):
+        return await write_lyrics(track, lyric_editor.correct, track.candidate, track.preview_hash, track.expected_storage)
+
+    @app.post("/api/lyrics/restore")
+    async def api_lyric_restore(track: LyricSelection):
+        return await write_lyrics(track, lyric_editor.restore)
+
+    @app.post("/api/lyrics/translate")
+    async def api_lyric_translate(track: LyricSelection):
+        return await write_lyrics(track, lyric_editor.translate, track.original_hash)
+
+    @app.get("/api/lyrics/candidates")
+    async def api_lyric_candidates(
+        q: str = Query("", max_length=512), title: str = Query("", max_length=256),
+        artist: str = Query("", max_length=256), album: str = Query("", max_length=256),
+        search_title: str = Query("", max_length=256), search_artist: str = Query("", max_length=256),
+        duration: float = Query(0, ge=0, allow_inf_nan=False),
+    ):
+        try:
+            return await asyncio.to_thread(
+                lyric_editor.search, (title, artist, album),
+                search_title or title or q, search_artist or artist, duration,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @app.get("/api/lyrics/preview")
+    def api_lyric_preview(candidate: str = Query(max_length=80)):
+        try:
+            return lyric_editor.preview(candidate)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/lyrics/assist")
+    async def api_lyric_assist(track: LyricAssist):
+        if track.selection_revision is not None:
+            return await write_lyrics(track, lyric_editor.translate, track.original_hash)
+        try:
+            return await asyncio.to_thread(
+                lyric_editor.search, (track.recording_title or track.title,
+                                      track.recording_artist or track.artist, track.album),
+                track.title, track.artist, track.duration, assisted=True,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
     @app.post("/api/control")
     def api_control(body: ControlBody):
+        require_zone(body.zone_id)
         if body.action not in ACTIONS:
             raise HTTPException(400, "Unsupported playback action")
         if not player.control(body.zone_id, body.action):
-            raise HTTPException(404, "Zone unavailable")
+            raise HTTPException(409, "zone_unavailable")
         return {"ok": True}
 
     @app.post("/api/volume")
     def api_volume(body: VolumeBody):
+        require_zone(body.output_id, output=True)
+        if (body.percent is None) == (body.value is None) or body.method not in {"absolute", "relative", "relative_step"}:
+            raise HTTPException(422, "Specify exactly one volume value and a supported method")
         eff_max_vol = min(cfg.max_volume, int(settings_mgr.get_playback().get("max_volume", cfg.max_volume)))
         if body.percent is not None:
             if body.percent > eff_max_vol:
@@ -816,6 +938,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/queue/play")
     async def api_queue_play(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_queue_item"):
             return {"ok": False}
         return {"ok": await asyncio.to_thread(player.play_queue_item, b.get("zone_id"), int(b["queue_item_id"]))}
@@ -823,6 +946,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/seek")
     async def api_seek(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "seek"):
             return {"ok": False}
         return {"ok": player.seek(b.get("zone_id"), int(b.get("seconds", 0)))}
@@ -830,6 +954,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/mute")
     async def api_mute(req: Request):
         b = await req.json()
+        require_zone(b.get("output_id"), output=True)
         if not hasattr(player, "set_mute"):
             return {"ok": False}
         return {"ok": player.set_mute(b.get("output_id"), b.get("mute"))}
@@ -837,6 +962,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/shuffle")
     async def api_shuffle(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "set_shuffle"):
             return {"ok": False}
         return {"ok": player.set_shuffle(b.get("zone_id"), bool(b.get("enabled")))}
@@ -844,6 +970,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/repeat")
     async def api_repeat(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "set_repeat"):
             return {"ok": False}
         return {"ok": player.set_repeat(b.get("zone_id"), b.get("mode", "disabled"))}
@@ -851,6 +978,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/transfer")
     async def api_transfer(req: Request):
         b = await req.json()
+        require_zone(b.get("from_zone"), b.get("to_zone"))
         if not hasattr(player, "transfer_zone"):
             return {"ok": False}
         return {"ok": player.transfer_zone(b.get("from_zone"), b.get("to_zone"))}
@@ -883,6 +1011,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/mood/play")
     async def api_mood_play(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_mood"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.play_mood(b.get("zone_id"), b["scene_id"], b.get("mode", "album"))
@@ -891,6 +1020,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/radio/stop")
     async def api_radio_stop(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "stop_album_radio"):
             return {"ok": False}
         return {"ok": player.stop_album_radio(b.get("zone_id"))}
@@ -898,6 +1028,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/radio/random")
     async def api_radio_random(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "start_album_radio"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.start_album_radio(b.get("zone_id"), ["ALL"], label="全库漫游 · 整专随机")
@@ -906,6 +1037,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/genre/play")
     async def api_genre_play(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_genre"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.play_genre(b.get("zone_id"), b["genre"], b.get("mode", "album"))
@@ -914,6 +1046,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/dj")
     async def api_dj(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "natural_dj"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.natural_dj(b.get("zone_id"), b.get("query", ""))
@@ -969,6 +1102,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/playlists/play")
     async def api_playlists_play(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_playlist"):
             return {"ok": False, "message": "Roon 未连接"}
         loop = asyncio.get_running_loop()
@@ -1018,6 +1152,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/live_radio/play")
     async def api_live_radio_play(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_live_radio"):
             return {"ok": False, "message": "Roon 未连接"}
         loop = asyncio.get_running_loop()
@@ -1169,6 +1304,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     @app.get("/api/library/composer_albums")
     async def api_lib_composer_albums(composer: str, zone_id: str = ""):
+        require_zone(zone_id)
         loop = asyncio.get_running_loop()
         roon_hits = (
             await loop.run_in_executor(None, player.get_composer_albums, zone_id or None, composer)
@@ -1332,20 +1468,31 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                         "artist": tr.get("artist") or (alb_obj.get("subtitle") if alb_obj else ""),
                         "album": r_alb,
                         "image_key": alb_obj.get("image_key", "") if alb_obj else "",
+                        "album_artist": alb_obj.get("subtitle", "") if alb_obj else "",
+                        "release_key": alb_obj.get("release_key", "") if alb_obj else "",
+                        "duration_sec": tr.get("duration_sec") or 0,
+                        "_path": tr.get("path") or "",
                     }
                 )
+        tracks_out = tracks_out[:limit]
+        with db._lock, closing(db._conn()) as connection:
+            fill_track_durations(connection, tracks_out)
+        for track in tracks_out:
+            track.pop("_path", None)
+            track.pop("path", None)
         return {
             "query": clean,
             "artists": artists_out,
             "composers": composers_out,
             "albums": albums_out,
-            "tracks": db.attach_tracks_meta(tracks_out[:limit]),
+            "tracks": db.attach_tracks_meta(tracks_out),
         }
 
     @app.get("/api/library/album_tracks")
     def api_album_tracks(
         album: str, zone_id: str = "", artist: str = "", image_key: str = "", release_key: str = ""
     ):
+        require_zone(zone_id)
         started = time.perf_counter()
         try:
             if release_key and not getattr(player, "supports_release_versions", False):
@@ -1383,6 +1530,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     @app.get("/api/library/artist_albums")
     def api_artist_albums(artist: str, zone_id: str = ""):
+        require_zone(zone_id)
         albs = (
             player.get_artist_albums(zone_id or None, artist)
             if hasattr(player, "get_artist_albums")
@@ -1393,6 +1541,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/library/play_album")
     async def api_play_album(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         identity = {k: value for k, value in (("artist", b.get("album_artist")), ("image_key", b.get("album_image_key"))) if value}
         release_key = b.get("album_release_key") or ""
         if hasattr(player, "play_album_by_title"):
@@ -1419,6 +1568,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/library/play_track")
     async def api_play_track(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         identity = {k: value for k, value in (("artist", b.get("album_artist")), ("image_key", b.get("album_image_key"))) if value}
         release_key = b.get("album_release_key") or ""
         if not hasattr(player, "play_track_in_album"):
@@ -1427,6 +1577,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             return {"ok": False, "message": "当前播放器无法确认所选版本，请重新搜索"}
         if release_key:
             identity["release_key"] = release_key
+        if b.get("track_variant") and isinstance(player, RoonBridge):
+            identity["track_variant"] = str(b["track_variant"])
         ok, msg = await asyncio.to_thread(
             player.play_track_in_album,
             b.get("zone_id"),
@@ -1442,6 +1594,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/library/play_work")
     async def api_play_work(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "play_work_tracks"):
             return {"ok": False, "message": "Roon 未连接"}
         loop = asyncio.get_running_loop()
@@ -1648,6 +1801,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/sleep")
     async def api_sleep(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         if not hasattr(player, "set_sleep_timer"):
             return {"ok": False}
         ok = player.set_sleep_timer(
@@ -1662,17 +1816,83 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/alarms")
     async def api_save_alarm(req: Request):
         b = await req.json()
-        aid = db.upsert_alarm(b)
+        try:
+            aid = db.upsert_alarm(b)
+        except (OSError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Alarm could not be saved") from exc
         return {"ok": True, "id": aid, "alarms": db.list_alarms()}
 
     @app.delete("/api/alarms/{alarm_id}")
     def api_del_alarm(alarm_id: int):
-        db.delete_alarm(alarm_id)
+        try:
+            db.delete_alarm(alarm_id)
+        except (OSError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Alarm could not be deleted") from exc
         return {"ok": True, "alarms": db.list_alarms()}
 
     @app.get("/api/stats")
     def api_stats():
-        return db.get_stats()
+        stats = db.get_stats()
+        if isinstance(player, RoonBridge):
+            stats["recent"] = [player.decorate_play_history(row) for row in stats["recent"]]
+        return stats
+
+    @app.get("/api/bookmarks")
+    def api_list_bookmarks(limit: int = 40):
+        return {"items": db.list_bookmarks(limit)}
+
+    @app.post("/api/bookmarks")
+    async def api_add_bookmark(req: Request):
+        try:
+            item = db.add_bookmark(await req.json())
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise HTTPException(422, "Invalid bookmark") from exc
+        if not item:
+            raise HTTPException(422, "A recording title is required")
+        return {"ok": True, "item": item, "items": db.list_bookmarks()}
+
+    @app.delete("/api/bookmarks/{bookmark_id}")
+    def api_delete_bookmark(bookmark_id: int):
+        db.delete_bookmark(bookmark_id)
+        return {"ok": True, "items": db.list_bookmarks()}
+
+    @app.post("/api/bookmarks/{bookmark_id}/resume")
+    async def api_resume_bookmark(bookmark_id: int, req: Request):
+        body = await req.json() if await req.body() else {}
+        zone = body.get("zone_id")
+        require_zone(zone)
+        bookmark = db.get_bookmark(bookmark_id)
+        if not bookmark:
+            raise HTTPException(404, "Bookmark not found")
+        if not isinstance(player, RoonBridge):
+            return {"ok": False, "message": "Roon playback is unavailable"}
+        ok, message = await asyncio.to_thread(player.resume_bookmark, zone, bookmark)
+        return {"ok": ok, "message": message, "bookmark": bookmark}
+
+    @app.get("/api/favorites/layered")
+    def api_layered_favorites():
+        hearts = db.list_favorites(limit=None)
+        playlists = player.get_playlists() if hasattr(player, "get_playlists") else []
+        plans = []
+        if cfg.hall_enabled:
+            try:
+                with (Path(state_dir_str) / "hall-user-state.json").open(encoding="utf-8") as stream:
+                    plans = json.load(stream).get("saved_plans", [])
+            except (OSError, ValueError, AttributeError):
+                pass
+        return {
+            "companion_hearts": {"count": len(hearts), "items": hearts[:12], **favorite_sync},
+            "concert_listen_later": {"count": len(plans), "items": plans[:12], "enabled": cfg.hall_enabled},
+            "roon_playlists": {"count": len(playlists), "items": playlists[:12]},
+        }
+
+    @app.post("/api/favorites/layered/sync")
+    async def api_sync_layered_favorites():
+        outcome = await asyncio.to_thread(_sync_favorites_to_m3u)
+        favorite_sync.update(outcome)
+        db.set_setting("favorite_playlist_sync", outcome)
+        return {"ok": outcome["written_ok"], **outcome}
+
 
     @app.get("/api/favorites")
     def api_list_favorites(limit: int = 200):
@@ -1693,6 +1913,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         )
         loop = asyncio.get_running_loop()
         sync_info = await loop.run_in_executor(None, _sync_favorites_to_m3u)
+        favorite_sync.update(sync_info)
+        db.set_setting("favorite_playlist_sync", sync_info)
         return {
             "ok": True,
             "favorited": fav,
@@ -1730,7 +1952,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         return FileResponse(
             real_fp,
             media_type=mime,
-            headers={"Content-Disposition": f'inline; filename="{fname}"'},
+            headers={"Content-Disposition": "inline; filename*=UTF-8''" + quote(fname, safe="")},
         )
 
     @app.get("/api/discovery/trail")
@@ -1799,40 +2021,49 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/radio/play_preview")
     async def api_radio_play_preview(req: Request):
         b = await req.json()
+        require_zone(b.get("zone_id"))
         zid = b.get("zone_id")
         requested = []
-        for raw in (b.get("albums") or [])[:5]:
+        albums = b.get("albums")
+        if not isinstance(albums, list) or not 1 <= len(albums) <= 5:
+            raise HTTPException(422, "Choose one to five preview albums")
+        for raw in albums:
             if isinstance(raw, dict):
                 title = str(raw.get("album") or raw.get("title") or "").strip()
                 if not title:
-                    continue
+                    raise HTTPException(422, "Each preview release needs an album title")
                 requested.append(
                     {
                         "album": title,
-                        "artist": str(raw.get("artist") or raw.get("album_artist") or "").strip(),
+                        "artist": str(raw.get("album_artist") or raw.get("artist") or "").strip(),
                         "image_key": str(raw.get("image_key") or raw.get("album_image_key") or "").strip(),
                         "release_key": str(raw.get("release_key") or raw.get("album_release_key") or "").strip(),
                     }
                 )
+            elif isinstance(raw, str) and raw.strip():
+                requested.append({"album": raw.strip(), "legacy": True})
             else:
-                title = str(raw or "").strip()
-                if title:
-                    # Keep the original string payload contract intact.
-                    requested.append({"album": title, "legacy": True})
-        action = str(b.get("action") or "Queue")
+                raise HTTPException(422, "Invalid preview release")
+        action = str(b.get("mode") or b.get("action") or "Queue")
         if action not in ("Play Now", "Queue", "Add Next"):
-            action = "Queue"
-        if not requested:
-            return JSONResponse({"ok": False, "error": "预览列表为空"}, status_code=400)
+            raise HTTPException(422, "Invalid radio preview mode")
         loop = asyncio.get_running_loop()
 
         def _run():
             played: list[str] = []
             played_items: list[dict] = []
             failures: list[dict] = []
-            for idx, item in enumerate(requested):
+            started = False
+            if isinstance(player, RoonBridge):
+                failures = player.validate_radio_preview(zid, requested, action)
+                if failures:
+                    return {"ok": False, "started": False, "queued_count": 0,
+                            "failed": failures, "failures": failures, "items": [], "albums": [],
+                            "requested_count": len(requested), "message": "One or more releases are unavailable"}
+            items = list(reversed(requested)) if action == "Add Next" else requested
+            for idx, item in enumerate(items):
                 alb = item["album"]
-                act = action if idx == 0 else "Queue"
+                act = "Queue" if action == "Play Now" and idx > 0 else action
                 msg = "播放失败"
                 versions = []
                 try:
@@ -1865,6 +2096,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 except Exception as exc:
                     ok, msg = False, str(exc) or "播放失败"
                 if ok:
+                    started = started or act == "Play Now"
                     played.append(alb)
                     played_items.append(dict(item))
                 else:
@@ -1876,6 +2108,10 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                     elif getattr(msg, "versions", None):
                         failure["versions"] = list(msg.versions)
                     failures.append(failure)
+                    if act == "Play Now":
+                        failures.extend({"album": pending["album"], "message": "Initial playback failed"}
+                                        for pending in items[idx + 1:])
+                        break
             total = len(requested)
             if not failures:
                 message = f"已将 {len(played)} 张预览唱片加入 Roon"
@@ -1887,11 +2123,13 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 detail = failures[0].get("message") if failures else "播放失败"
                 message = f"没有成功加入预览唱片：{detail}"
             return {
-                "ok": bool(played),
-                "queued_count": len(played),
+                "ok": bool(played) and (not failures or not b.get("mode")),
+                "started": started,
+                "queued_count": len(played) - int(started and bool(b.get("mode"))),
                 "albums": played,
                 "items": played_items,
                 "requested_count": total,
+                "failed": failures,
                 "failures": failures,
                 "message": message,
             }
@@ -1902,6 +2140,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/status")
     @app.post("/api/quick/status")
     def quick_status(zone: str = ""):
+        require_zone(zone)
         st = player.state()
         zones = st.get("zones") or []
         zid = player.resolve_zone_id(zone or None) if hasattr(player, "resolve_zone_id") else None
@@ -1924,6 +2163,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/dj")
     @app.post("/api/quick/dj")
     def quick_dj(q: str = "", zone: str = ""):
+        require_zone(zone)
         if not hasattr(player, "natural_dj"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.natural_dj(zone or None, q)
@@ -1932,6 +2172,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/random")
     @app.post("/api/quick/random")
     def quick_random(zone: str = ""):
+        require_zone(zone)
         if not hasattr(player, "start_album_radio"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.start_album_radio(zone or None, ["ALL"], label="全库漫游 · 整专随机")
@@ -1940,6 +2181,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/vol/{val}")
     @app.post("/api/quick/vol/{val}")
     def quick_vol(val: str, zone: str = ""):
+        require_zone(zone)
         if not hasattr(player, "resolve_zone_id"):
             return {"ok": False}
         zid = player.resolve_zone_id(zone or None)
@@ -1960,6 +2202,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/mood/{scene_id}")
     @app.post("/api/quick/mood/{scene_id}")
     def quick_mood(scene_id: str, zone: str = "", mode: str = "album"):
+        require_zone(zone)
         if not hasattr(player, "play_mood"):
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.play_mood(zone or None, scene_id, mode=mode)
@@ -1968,6 +2211,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/sleep/{minutes}")
     @app.post("/api/quick/sleep/{minutes}")
     def quick_sleep(minutes: str, zone: str = ""):
+        require_zone(zone)
         if not hasattr(player, "set_sleep_timer"):
             return {"ok": False}
         if minutes == "track":
@@ -1980,6 +2224,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/quick/{cmd}")
     @app.post("/api/quick/{cmd}")
     def quick_cmd(cmd: str, zone: str = ""):
+        require_zone(zone)
         if cmd in ("playpause", "play", "pause", "next", "previous", "prev", "stop"):
             act = "previous" if cmd == "prev" else cmd
             return {"ok": player.control(zone or "", act), "action": act}
@@ -1993,12 +2238,28 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     if cfg.hall_enabled and cfg.hall_catalogue is not None:
         from .hall import create_hall_router
 
+        def hall_check(album, zone):
+            require_zone(zone)
+            return bool(player.hall_release(album.title, album.artist, zone))
+
+        def hall_play(album, zone):
+            require_zone(zone)
+            release = player.hall_release(album.title, album.artist, zone)
+            if not release:
+                return False
+            return player.play_album(
+                release["title"], zone, artist=release["subtitle"],
+                image_key=release["image_key"], release_key=release["release_key"],
+            )
+
         app.include_router(
             create_hall_router(
                 cfg.hall_catalogue,
                 player.play_album,
                 config=cfg,
                 settings_mgr=settings_mgr,
+                availability_checker=hall_check if isinstance(player, RoonBridge) else None,
+                play_release=hall_play if isinstance(player, RoonBridge) else None,
             )
         )
 

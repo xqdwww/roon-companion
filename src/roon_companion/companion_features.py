@@ -901,7 +901,9 @@ class CompanionFeaturesEngine:
     def build_discovery_trail(
         self, title: str, artist: str = "", album: str = "", use_ai: bool = True
     ) -> dict[str, Any]:
-        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+        if self.smart_radio and self.music_root and (
+            not self.smart_radio.profiles or self.smart_radio.needs_profile_refresh
+        ):
             self.smart_radio.build_profiles(False)
         profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
         if not profs:
@@ -1076,7 +1078,9 @@ class CompanionFeaturesEngine:
         if not force and saved.get("week_id") == week_id and saved.get("clues"):
             return saved
 
-        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+        if self.smart_radio and self.music_root and (
+            not self.smart_radio.profiles or self.smart_radio.needs_profile_refresh
+        ):
             self.smart_radio.build_profiles(False)
         profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
         img_map = self._roon_image_map()
@@ -1219,7 +1223,9 @@ class CompanionFeaturesEngine:
         locked_keys: list[str] | None = None,
         exclude_keys: list[str] | None = None,
     ) -> dict[str, Any]:
-        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+        if self.smart_radio and self.music_root and (
+            not self.smart_radio.profiles or self.smart_radio.needs_profile_refresh
+        ):
             self.smart_radio.build_profiles(False)
         profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
         img_map = self._roon_image_map()
@@ -1285,7 +1291,8 @@ class CompanionFeaturesEngine:
             item = {
                 "key": p["key"],
                 "album": p.get("roon_title") or "",
-                "artist": release.get("artist") or p.get("artist") or "",
+                "artist": p.get("artist") or "",
+                "album_artist": release.get("artist") or "",
                 "year": p.get("year"),
                 "zone": p.get("zone") or "",
                 "genres": list(p.get("genres") or [])[:2],
@@ -1310,7 +1317,9 @@ class CompanionFeaturesEngine:
         }
 
     def run_filter_bookmark(self, criteria: dict[str, Any]) -> dict[str, Any]:
-        if self.smart_radio and not self.smart_radio.profiles and self.music_root:
+        if self.smart_radio and self.music_root and (
+            not self.smart_radio.profiles or self.smart_radio.needs_profile_refresh
+        ):
             self.smart_radio.build_profiles(False)
         profs = (self.smart_radio.profiles if self.smart_radio else {}) or {}
         img_map = self._roon_image_map()
@@ -1341,10 +1350,10 @@ class CompanionFeaturesEngine:
                 blob = f"{p.get('roon_title','')} {p.get('artist','')} {p.get('composer','')} {' '.join(p.get('genres') or [])}".lower()
                 if query_f not in blob:
                     continue
-            lp = last_played.get(k, 0)
+            lp = last_played.get(_norm(p.get("roon_album") or p.get("roon_title") or ""), 0)
             if cutoff and lp and lp > cutoff:
                 continue
-            if lossless_only and p.get("lossless") is False:
+            if lossless_only and (p.get("lossless_status") != "lossless" or p.get("lossless") is not True):
                 continue
             days_u = int((now_ts - lp) / 86400) if lp else None
             hits.append(
@@ -1356,7 +1365,9 @@ class CompanionFeaturesEngine:
                     "zone": p.get("zone") or "",
                     "genres": list(p.get("genres") or [])[:3],
                     "track_count": p.get("track_count") or 0,
-                    "image_key": img_map.get(k, ""),
+                    "image_key": p.get("image_key") or img_map.get(k, ""),
+                    "album_artist": p.get("album_artist") or "",
+                    "release_key": p.get("release_key") or "",
                     "days_unplayed": days_u,
                 }
             )

@@ -6,7 +6,7 @@ Enables natural Chinese classical music queries such as:
   - "柴可夫斯基第一钢琴协奏曲", "柴一", "天鹅湖"
   - "肖邦夜曲", "马勒第五", "自新大陆", "巴赫大提琴", "莫扎特40", "四季", "月光"
 Combines:
-  1. Concert Hall's curated bilingual catalogue.json (673 classical/jazz albums, 8,534 tracks)
+  1. An optional bilingual Concert Hall catalogue
   2. Live Roon albums_cache + Companion NAS tracks_index (covers albums outside catalogue.json,
      such as Furtwangler 1951 Bayreuth Beethoven Symphony No. 9)
 """
@@ -16,6 +16,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 from collections import defaultdict
 
 from .lyrics_db import norm_key
@@ -257,6 +258,61 @@ def _parse_zh_or_int(s: str) -> int | None:
     return total if 1 <= total <= 104 else None
 
 
+_MOVEMENTS = (
+    ("间奏曲", "間奏曲", "intermezzo", "entr'acte", "entracte"),
+    ("序曲", "overture", "ouverture"),
+    ("前奏曲", "prelude", "prélude", "vorspiel"),
+)
+_ACTS = dict(zip(("一", "二", "三", "四", "1", "2", "3", "4"), ("i", "ii", "iii", "iv") * 2))
+_ACT = re.compile(r"第\s*([一二三四1-4])\s*幕|\b(?:acte?\s+)?(iv|iii|ii|i|[1-4])\b")
+
+
+def _search_text(text):
+    text = unicodedata.normalize("NFKD", text.casefold().replace("’", "'"))
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def _movement_request(query):
+    query = _search_text(query)
+    for variants in _MOVEMENTS:
+        form = next((variant for variant in variants if variant in query), None)
+        if not form:
+            continue
+        for trigger, spec in SHORTHAND_MAP:
+            if not spec.get("keywords") or spec.get("num") is not None:
+                continue
+            names = tuple(_search_text(x) for x in (trigger, *spec["keywords"]) if len(x) >= 2)
+            work = next((name for name in names if name in query), None)
+            if not work:
+                continue
+            rest = query.replace(work, " ", 1).replace(form, " ", 1)
+            match = _ACT.search(rest)
+            act = ""
+            if match:
+                raw = match.group(1) or match.group(2)
+                act = _ACTS.get(raw, raw)
+                rest = rest[:match.start()] + " " + rest[match.end():]
+            return names, variants, act, re.findall(r"[^\W_]+", rest)
+    return None
+
+
+def _movement_score(target, title, context):
+    works, variants, act, extra = target
+    label = _search_text(title)
+    blob = label + " " + _search_text(context)
+    forms = re.sub(r"\([^()]*\)", " ", label) if "overture" in variants else label
+    if not any(name in blob for name in works) or not any(form in forms for form in variants):
+        return 0
+    if act:
+        match = _ACT.search(label)
+        if not match:
+            return 0
+        value = match.group(1) or match.group(2)
+        if _ACTS.get(value, value) != act:
+            return 0
+    return 110 if all(term in blob for term in extra) else 0
+
+
 def parse_classical_query(q: str) -> dict | None:
     """Parse Chinese/English classical query into structured intent (composer, work number, form, keywords).
     Returns None if query has no classical signal."""
@@ -264,6 +320,10 @@ def parse_classical_query(q: str) -> dict | None:
     if not raw:
         return None
     low = raw.lower()
+    movement = _movement_request(raw)
+    if movement:
+        return {"raw": raw, "composer": None, "num": None, "forms": [],
+                "keywords": list(movement[0]), "movement": movement, "specific": True}
 
     composer = None
     num = None
@@ -367,7 +427,8 @@ def _text_has_work_number(text_low: str, text_raw: str, n: int) -> int:
 class ClassicalSearchIndex:
     """In-memory bilingual classical work & album index."""
 
-    def __init__(self):
+    def __init__(self, catalogue_path=CATALOGUE_PATH):
+        self.catalogue_path = catalogue_path or ""
         self._lock = threading.Lock()
         self._loaded = False
         self._works: list[dict] = []       # Curated works from catalogue.json
@@ -391,10 +452,10 @@ class ClassicalSearchIndex:
             return ok
 
     def _build_from_catalogue(self) -> bool:
-        if not os.path.isfile(CATALOGUE_PATH):
+        if not os.path.isfile(self.catalogue_path):
             return False
         try:
-            with open(CATALOGUE_PATH, "r", encoding="utf-8") as f:
+            with open(self.catalogue_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as e:
             print(f"[ClassicalIndex] load failed: {e}", flush=True)
@@ -518,6 +579,8 @@ class ClassicalSearchIndex:
         return True
 
     def _score_blob(self, raw_blob: str, low_blob: str, intent: dict, ctx_raw: str = "", ctx_low: str = "") -> int:
+        if intent.get("movement"):
+            return _movement_score(intent["movement"], raw_blob, ctx_raw)
         score = 0
         comp = intent.get("composer")
         num = intent.get("num")
@@ -603,6 +666,9 @@ class ClassicalSearchIndex:
         # 1. Search curated bilingual catalogue works (including Karajan 240 discs!)
         for w in self._works:
             sc = self._score_blob(w["work_raw"], w["work_low"], intent, w["ctx_raw"], w["ctx_low"])
+            if intent.get("movement"):
+                sc = max((_movement_score(intent["movement"], title, w["work_raw"] + " " + w["ctx_raw"])
+                          for title in w["track_titles_orig"]), default=0)
             if sc <= 0:
                 continue
             roon_alb = self._resolve_roon_album(
@@ -636,6 +702,11 @@ class ClassicalSearchIndex:
             # Register all playable movements/tracks of this work (no fixed 4-movement cap)
             for idx_t, t_orig in enumerate(w["track_titles_orig"]):
                 t_zh = w["track_titles_zh"][idx_t] if idx_t < len(w["track_titles_zh"]) else ""
+                if intent.get("movement") and not max(
+                    _movement_score(intent["movement"], title, w["work_raw"] + " " + w["ctx_raw"])
+                    for title in (t_orig, t_zh)
+                ):
+                    continue
                 disp_title = t_orig
                 disp_artist = (
                     (f"卡拉扬 CD{w['disc_no']} · {t_zh or zh_work}")
@@ -695,7 +766,7 @@ class ClassicalSearchIndex:
                         pat = f"%{st.lower()}%"
                         params.extend([pat, pat, pat, pat])
                     rows = con.execute(
-                        f"SELECT title, artist, album, path FROM tracks_index WHERE ({conds}) LIMIT 400",
+                        f"SELECT title, artist, album, path, duration_sec FROM tracks_index WHERE ({conds}) LIMIT 400",
                         params,
                     ).fetchall()
                     con.close()
@@ -706,7 +777,9 @@ class ClassicalSearchIndex:
                         tr_art = r["artist"] or ""
                         tr_alb = r["album"] or ""
                         has_own_num = bool(re.search(r"\b(?:no\.?|nr\.?|n°)\s*\d+\b|第\s*[一二三四五六七八九十\d]+", tr_title, re.I))
-                        if has_own_num:
+                        if intent.get("movement"):
+                            sc = _movement_score(intent["movement"], tr_title, f"{tr_art} {tr_alb}")
+                        elif has_own_num:
                             sc = self._score_blob(tr_title, tr_title.lower(), intent, f"{tr_art} {tr_alb}", f"{tr_art} {tr_alb}".lower())
                         else:
                             raw_b = f"{tr_title} {tr_art} {tr_alb} {os.path.basename(os.path.dirname(r['path'] or ''))}"
@@ -729,6 +802,9 @@ class ClassicalSearchIndex:
                             sc + 6,
                             {
                                 "title": r["title"] or "",
+                                "duration_sec": r["duration_sec"],
+                                "album_artist": alb_obj.get("subtitle", "") if alb_obj else "",
+                                "release_key": alb_obj.get("release_key", "") if alb_obj else "",
                                 "artist": r["artist"] or (alb_obj.get("subtitle") if alb_obj else ""),
                                 "album": r_title,
                                 "image_key": img_k,
