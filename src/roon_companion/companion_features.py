@@ -32,6 +32,7 @@ from .ai_client import call_ai
 from .bridge import _release_identity, _release_key
 from .config import Config
 from .daily_album import GENRE_ZH
+from .file_transactions import atomic_json
 from .lyrics_db import norm_key
 from .smart_radio import _norm
 
@@ -189,9 +190,7 @@ class CompanionFeaturesEngine:
     def _save_json(path: Path, data: dict[str, Any]) -> None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".tmp.{os.getpid()}")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, path)
+            atomic_json(path, data)
         except Exception:
             pass
 

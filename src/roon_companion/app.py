@@ -38,6 +38,16 @@ from .classical_search import ClassicalSearchIndex
 from .companion_features import CompanionFeaturesEngine
 from .config import Config, env_locked_settings, load_config
 from .daily_album import DailyAlbumCurator
+from .favorites import (
+    EXPORT_FILENAME,
+    RADIO_FILENAME,
+    ROON_FAVORITES,
+    export_filename,
+    favorite_paths,
+    read_roon_favorites,
+    relative_track,
+)
+from .file_transactions import edit_library_file
 from .lyric_editing import LyricConflict, LyricEditor
 from .lyrics_db import CompanionDB, norm_key
 from .music_catalog import (
@@ -65,6 +75,7 @@ _ASSET_TOKEN_PREFIXES = (
 )
 
 _NATIVE_STATION_STYLE = {
+    "favorites": ("linear-gradient(135deg,#8c1c42,#dc4a6e)", "♥"),
     "hits": ("linear-gradient(135deg,#7c2d12,#d97706)", "🔥"),
     "deep_cuts": ("linear-gradient(135deg,#1e3a5f,#0284c7)", "💎"),
     "new_arrivals": ("linear-gradient(135deg,#3b1d5a,#9333ea)", "✨"),
@@ -307,7 +318,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     clients: set[WebSocket] = set()
     main_loop: Optional[asyncio.AbstractEventLoop] = None
     img_cache: dict[str, tuple[bytes, str]] = {}
-    native_art_cache: dict[str, tuple[float, str, int]] = {}
+    native_art_cache: dict[Path, tuple[float, str, int]] = {}
     fav_sync_lock = threading.Lock()
     favorite_sync: dict = db.get_setting("favorite_playlist_sync", {}) or {}
     pwa_icon_cache: list[bytes] = []
@@ -321,11 +332,12 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     state_features = {"hall_enabled": cfg.hall_enabled, "core_configured": bool(cfg.roon_host)}
 
     fallback_sequence = count(time.time_ns() // 1000)
+    fallback_boot_id = secrets.token_hex(16)
 
     def state_payload(st: dict) -> dict:
         if "state_seq" not in st:
             st = {**st, "state_seq": next(fallback_sequence)}
-        return {**st, **state_features}
+        return {"server_boot_id": fallback_boot_id, **st, **state_features, "favorites_rev": db.favorites_rev}
 
     def broadcast_state(st: dict) -> None:
         if not main_loop or not clients:
@@ -458,15 +470,14 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                     norm_map[nt] = a
         return exact, norm_map
 
-    def _resolve_native_station_meta(st: dict) -> tuple[str, int]:
-        if not music_root_str:
+    def _resolve_native_station_meta(m3u_path: Path | None) -> tuple[str, int]:
+        if m3u_path is None:
             return "", 0
-        m3u_path = os.path.join(music_root_str, st["zone"], st["filename"])
         try:
             mtime = os.path.getmtime(m3u_path) if os.path.isfile(m3u_path) else 0.0
         except OSError:
             mtime = 0.0
-        cached = native_art_cache.get(st["id"])
+        cached = native_art_cache.get(m3u_path)
         albs = _albums_cache()
         if cached and cached[0] == mtime and (cached[1] or not albs):
             return cached[1], cached[2]
@@ -517,83 +528,105 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             except Exception:
                 pass
         if albs:
-            native_art_cache[st["id"]] = (mtime, cover_url, track_count)
+            native_art_cache[m3u_path] = (mtime, cover_url, track_count)
         return cover_url, track_count
 
     def _sync_favorites_to_m3u() -> dict:
-        if not music_root_str or not os.path.isdir(music_root_str):
-            return {"written_ok": False, "synced": False, "matched_tracks": 0, "zones": []}
-        zones = music_zones or ["."]
-        with fav_sync_lock:
-            favs = db.list_favorites(limit=None)
-            by_zone: dict[str, list[str]] = {z: [] for z in zones}
-            real_roots = {z: os.path.realpath(os.path.join(music_root_str, z)) for z in zones}
-            con = db._conn()
+        partitions = radio_mgr.library_partitions()
+        matched_tracks = 0
+        written_zones = []
+        written_ok = bool(partitions)
+        for zone, paths in favorite_paths(db, partitions).items():
+            root = partitions[zone]
+            path = root / export_filename(zone, len(music_zones))
+            legacy = root / EXPORT_FILENAME
+            lines = [line for track in paths if (line := relative_track(track, root)) is not None]
             try:
-                for f in favs:
-                    nt = norm_key(f.get("title") or "")
-                    na = norm_key(f.get("artist") or "")
-                    nal = norm_key(f.get("album") or "")
-                    if not nt:
-                        continue
-                    rows = con.execute(
-                        "SELECT path, title, artist, album FROM tracks_index WHERE norm_title = ? LIMIT 60",
-                        (nt,),
-                    ).fetchall()
-                    best_path, best_zone, best_score = "", "", -1
-                    for r in rows:
-                        p = r["path"] or ""
-                        if not p or not os.path.isfile(p):
-                            continue
-                        rn_a = norm_key(r["artist"] or "")
-                        rn_al = norm_key(r["album"] or "")
-                        if na and not (rn_a and (na == rn_a or na in rn_a or rn_a in na)):
-                            continue
-                        rp_real = os.path.realpath(p)
-                        z_hit = ""
-                        for z, rz in real_roots.items():
-                            if rp_real.startswith(rz + os.sep):
-                                z_hit = z
-                                break
-                        if not z_hit:
-                            continue
-                        sc = 10 if na else 1
-                        if nal and rn_al:
-                            sc += 24 if nal == rn_al else (14 if nal in rn_al or rn_al in nal else 0)
-                        if p.lower().endswith((".flac", ".dsf", ".wav", ".aiff", ".alac")):
-                            sc += 3
-                        if sc > best_score:
-                            best_score, best_path, best_zone = sc, rp_real, z_hit
-                    if best_path and best_zone:
-                        rel = os.path.relpath(best_path, real_roots[best_zone]).replace(os.sep, "/")
-                        if rel not in by_zone[best_zone]:
-                            by_zone[best_zone].append(rel)
-            finally:
-                con.close()
+                if lines or path.is_file():
+                    publish_playlist(music_root_str, state_dir_str, path, ["#EXTM3U", *lines])
+                if legacy != path and legacy.is_file():
+                    edit_library_file(music_root_str, state_dir_str, legacy, None)
+                if lines:
+                    written_zones.append(zone)
+                    matched_tracks += len(lines)
+            except (OSError, ValueError):
+                written_ok = False
+        outcome = {
+            "written_ok": written_ok, "synced": written_ok, "matched_tracks": matched_tracks,
+            "zones": written_zones, "pending_roon_scan": bool(written_zones),
+            "indexed_tracks": db.indexed_count,
+        }
+        db.set_setting("favorite_playlist_sync", outcome)
+        favorite_sync.update(outcome)
+        return outcome
 
-            written_zones = []
-            total_matched = 0
-            written_ok = True
-            fname = "00 ❤️ Companion Favorites.m3u8"
-            for z, rels in by_zone.items():
-                zdir = os.path.join(music_root_str, z)
-                m3u_path = os.path.join(zdir, fname)
-                if not os.path.isdir(zdir):
-                    continue
-                if rels or os.path.isfile(m3u_path):
-                    try:
-                        publish_playlist(music_root_str, state_dir_str, m3u_path, ["#EXTM3U", *rels])
-                        if rels:
-                            written_zones.append(z)
-                            total_matched += len(rels)
-                    except (OSError, ValueError):
-                        written_ok = False
-            return {
-                "written_ok": written_ok,
-                "synced": written_ok,
-                "matched_tracks": total_matched,
-                "zones": written_zones,
+    def _export_favorites() -> dict:
+        with fav_sync_lock:
+            return _sync_favorites_to_m3u()
+
+    def _sync_roon_favorites(force: bool = False) -> dict:
+        with fav_sync_lock:
+            try:
+                source = read_roon_favorites(player)
+            except (OSError, ValueError, RuntimeError):
+                source = None
+            if source is None:
+                return {"ok": False, "added": 0, "removed": 0, "error": "Roon Favorites could not be read"}
+            playlists, items = source
+            # A missing source is different from a playlist that was read successfully and emptied.
+            added, removed = db.reconcile_roon_favorites(items, force=force) if playlists or items else (0, 0)
+            meta = {
+                "synced_at": int(time.time()), "playlists": playlists, "roon_tracks": len(items),
+                "added": added, "removed": removed,
             }
+            db.set_setting("roon_fav_sync_meta", meta)
+            needs_export = (
+                added or removed or force or not favorite_sync.get("written_ok")
+                or db.indexed_count != favorite_sync.get("indexed_tracks")
+            )
+            m3u = _sync_favorites_to_m3u() if needs_export and music_root_str else None
+            if added or removed:
+                broadcast_state(player.state())
+            return {"ok": True, **meta, "favorites_rev": db.favorites_rev, "m3u": m3u}
+
+    def _toggle_favorite(body: dict) -> tuple[bool, dict]:
+        with fav_sync_lock:
+            favorite = db.toggle_favorite(
+                body.get("title", ""), body.get("artist", ""), body.get("album", ""), body.get("image_key", ""),
+            )
+            result = _sync_favorites_to_m3u()
+        broadcast_state(player.state())
+        return favorite, result
+
+    def _play_favorites_radio(zone_id: str | None, action: str, shuffle: bool | None) -> dict:
+        if not (getattr(player, "connected", False) and hasattr(player, "play_playlist") and hasattr(player, "get_playlists")):
+            return {"ok": False, "message": "Roon 未连接", "playlists": []}
+        playlists = player.get_playlists() or []
+        by_title = {row["title"].strip().casefold(): row for row in playlists if row.get("title")}
+        resolve = getattr(player, "resolve_zone_id", None)
+        if resolve:
+            zone_id = resolve(zone_id)
+            if not zone_id:
+                return {"ok": False, "message": "音区不可用", "playlists": []}
+        names = [Path(RADIO_FILENAME).stem, *ROON_FAVORITES]
+        names.extend(
+            Path(export_filename(partition, len(music_zones))).stem
+            for partition in radio_mgr.library_partitions()
+        )
+        for name in names:
+            hit = by_title.get(name.casefold())
+            if not hit:
+                continue
+            count_match = re.search(r"\d+", hit.get("subtitle") or "")
+            if count_match and int(count_match.group()) == 0:
+                continue
+            ok, message = player.play_playlist(zone_id, hit["title"], action=action)
+            if ok and action == "Play Now" and hasattr(player, "set_shuffle"):
+                enable_shuffle = getattr(player, "playlist_random_start", True) if shuffle is None else shuffle
+                if enable_shuffle or shuffle is False:
+                    player.set_shuffle(zone_id, enable_shuffle)
+            return {"ok": ok, "message": message, "playlists": [hit["title"]] if ok else []}
+        return {"ok": False, "message": "请先同步红心歌单，等待 Roon 扫描后播放", "playlists": []}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -617,15 +650,27 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             except asyncio.CancelledError:
                 return
 
-        tick_task = asyncio.create_task(_tick_broadcaster())
+        async def _periodic_favorites_sync():
+            while not getattr(player, "connected", False):
+                await asyncio.sleep(2)
+            await asyncio.sleep(4)
+            while True:
+                if getattr(player, "connected", False):
+                    try:
+                        await asyncio.to_thread(_sync_roon_favorites)
+                    except (OSError, sqlite3.Error):
+                        pass
+                await asyncio.sleep(60)
+
+        tasks = [asyncio.create_task(_tick_broadcaster())]
+        if hasattr(player, "get_playlist_tracks"):
+            tasks.append(asyncio.create_task(_periodic_favorites_sync()))
         try:
             yield
         finally:
-            tick_task.cancel()
-            try:
-                await tick_task
-            except asyncio.CancelledError:
-                pass
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             player.close()
             if ephemeral_dir:
                 shutil.rmtree(ephemeral_dir, ignore_errors=True)
@@ -667,6 +712,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     @app.get("/static/assets.js", include_in_schema=False)
     @app.get("/static/lyric-timing.js", include_in_schema=False)
+    @app.get("/static/playback-state.js", include_in_schema=False)
     def browser_assets(req: Request):
         return FileResponse(STATIC / Path(req.url.path).name, media_type="text/javascript")
 
@@ -949,7 +995,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         require_zone(b.get("zone_id"))
         if not hasattr(player, "seek"):
             return {"ok": False}
-        return {"ok": player.seek(b.get("zone_id"), int(b.get("seconds", 0)))}
+        return {"ok": await asyncio.to_thread(player.seek, b.get("zone_id"), int(b.get("seconds", 0)))}
 
     @app.post("/api/mute")
     async def api_mute(req: Request):
@@ -1057,8 +1103,13 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         last_ts = int(db.get_setting("last_m3u_refresh_ts", 0) or 0)
         rdays = max(1, int(getattr(player, "playlist_rotation_days", 7)))
         stations_out = []
+        favorites = db.list_favorites(limit=None)
         for s in NATIVE_STATIONS:
-            cov, tcnt = _resolve_native_station_meta(s)
+            zone, path = radio_mgr.station_location(s)
+            cov, tcnt = _resolve_native_station_meta(path)
+            if s["id"] == "favorites" and not cov:
+                image_key = next((f["image_key"] for f in favorites if f.get("image_key")), "")
+                cov = f"/api/cover/{quote(image_key, safe='')}?size=140" if image_key else ""
             grad, ico = _NATIVE_STATION_STYLE.get(
                 s["id"], ("linear-gradient(135deg,#2a2a35,#4a4a5e)", "♪")
             )
@@ -1066,7 +1117,9 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 {
                     "id": s["id"],
                     "name": os.path.splitext(s["filename"])[0],
-                    "zone": s["zone"],
+                    "zone": zone,
+                    **({"kind": "favorites", "favorites_count": len(favorites), "target_tracks": s["target_tracks"]}
+                       if s["id"] == "favorites" else {}),
                     "desc": s.get("desc", ""),
                     "cover_url": cov,
                     "track_count": tcnt,
@@ -1084,11 +1137,22 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             "stations": stations_out,
         }
 
+    @app.post("/api/native_radio/favorites/play")
+    async def api_native_radio_favorites_play(req: Request):
+        body = await req.json() if await req.body() else {}
+        zone = body.get("zone_id")
+        require_zone(zone)
+        return await asyncio.to_thread(_play_favorites_radio, zone, "Play Now", body.get("shuffle"))
+
     @app.post("/api/native_radio/refresh")
     async def api_native_radio_refresh():
         loop = asyncio.get_running_loop()
+        sync = await asyncio.to_thread(_sync_roon_favorites) if getattr(player, "connected", False) else None
         res = await loop.run_in_executor(None, radio_mgr.full_sync_and_refresh)
-        await loop.run_in_executor(None, smart_radio.build_profiles, False)
+        if res.get("ok"):
+            await loop.run_in_executor(None, smart_radio.build_profiles, False)
+            if sync is None or sync["ok"]:
+                await asyncio.to_thread(_export_favorites)
         return res
 
     @app.get("/api/playlists")
@@ -1097,12 +1161,19 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             return {"playlists": []}
         loop = asyncio.get_running_loop()
         items = await loop.run_in_executor(None, player.get_playlists)
-        return {"playlists": items}
+        return {"playlists": items or []}
 
     @app.post("/api/playlists/play")
     async def api_playlists_play(req: Request):
         b = await req.json()
         require_zone(b.get("zone_id"))
+        title = str(b.get("title") or "").strip().casefold()
+        if b.get("station_id") == "favorites" or title in {
+            "favorites radio", "红心电台", Path(RADIO_FILENAME).stem.casefold(),
+        }:
+            return await asyncio.to_thread(
+                _play_favorites_radio, b.get("zone_id"), b.get("action", "Play Now"), b.get("shuffle"),
+            )
         if not hasattr(player, "play_playlist"):
             return {"ok": False, "message": "Roon 未连接"}
         loop = asyncio.get_running_loop()
@@ -1234,8 +1305,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         return {"items": _genres_cache()}
 
     @app.get("/api/library/recent_albums")
-    def api_lib_recent_albums(limit: int = 10):
-        lim = max(1, min(20, int(limit or 10)))
+    def api_lib_recent_albums(limit: int = 30):
+        lim = max(1, min(60, limit or 30))
         exact_alb, norm_alb = _build_album_lookup()
         first_seen = {}
         fs_path = os.path.join(state_dir_str, "album_first_seen.json") if state_dir_str else ""
@@ -1245,6 +1316,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             except Exception:
                 first_seen = {}
 
+        if smart_radio.needs_profile_refresh and db.indexed_count:
+            smart_radio.build_profiles()
         candidates = []
         seen_keys = set()
         if smart_radio.profiles:
@@ -1260,7 +1333,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 dk = (norm_key(matched["title"]), norm_key(sub_val))
                 if dk in seen_keys:
                     continue
-                ts = float(first_seen.get(dpath) or first_seen.get(dpath.rstrip("/")) or 0)
+                ts = float(first_seen.get(dpath) or prof.get("first_seen") or 0)
                 if ts <= 0:
                     continue
                 seen_keys.add(dk)
@@ -1338,7 +1411,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         return {"composer": composer, "albums": group_album_search_results(merged, _albums_cache())}
 
     @app.get("/api/library/omni_search")
-    def api_lib_omni_search(q: str = "", limit: int = 40):
+    def api_lib_omni_search(q: str = "", limit: int = 80):
+        limit = max(1, min(80, limit))
         clean = (q or "").strip()
         if not clean:
             return {"query": "", "artists": [], "composers": [], "albums": [], "tracks": []}
@@ -1872,7 +1946,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/favorites/layered")
     def api_layered_favorites():
         hearts = db.list_favorites(limit=None)
-        playlists = player.get_playlists() if hasattr(player, "get_playlists") else []
+        playlists = (player.get_playlists() or []) if hasattr(player, "get_playlists") else []
         plans = []
         if cfg.hall_enabled:
             try:
@@ -1882,44 +1956,39 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 pass
         return {
             "companion_hearts": {"count": len(hearts), "items": hearts[:12], **favorite_sync},
+            "roon_sync": db.get_setting("roon_fav_sync_meta", {}),
             "concert_listen_later": {"count": len(plans), "items": plans[:12], "enabled": cfg.hall_enabled},
             "roon_playlists": {"count": len(playlists), "items": playlists[:12]},
         }
 
     @app.post("/api/favorites/layered/sync")
     async def api_sync_layered_favorites():
-        outcome = await asyncio.to_thread(_sync_favorites_to_m3u)
-        favorite_sync.update(outcome)
-        db.set_setting("favorite_playlist_sync", outcome)
+        if getattr(player, "connected", False) and hasattr(player, "get_playlist_tracks"):
+            outcome = await asyncio.to_thread(_sync_roon_favorites, True)
+            m3u = outcome.get("m3u") or {}
+            return {**outcome, **m3u, "ok": outcome["ok"] and m3u.get("written_ok", True)}
+        outcome = await asyncio.to_thread(_export_favorites)
         return {"ok": outcome["written_ok"], **outcome}
 
+    @app.post("/api/favorites/sync")
+    async def api_sync_favorites():
+        return await asyncio.to_thread(_sync_roon_favorites, True)
 
     @app.get("/api/favorites")
     def api_list_favorites(limit: int = 200):
-        return {"items": db.list_favorites(limit=limit)}
+        return {"items": db.list_favorites(limit=limit), "favorites_rev": db.favorites_rev}
 
     @app.get("/api/favorite/check")
     def api_check_favorite(title: str = "", artist: str = "", album: str = ""):
-        return {"favorited": db.is_favorite(title, artist, album)}
+        return {"favorited": db.is_favorite(title, artist, album), "favorites_rev": db.favorites_rev}
 
     @app.post("/api/favorite/toggle")
     async def api_toggle_favorite(req: Request):
-        b = await req.json()
-        fav = db.toggle_favorite(
-            b.get("title", ""),
-            b.get("artist", ""),
-            b.get("album", ""),
-            b.get("image_key", ""),
-        )
-        loop = asyncio.get_running_loop()
-        sync_info = await loop.run_in_executor(None, _sync_favorites_to_m3u)
-        favorite_sync.update(sync_info)
-        db.set_setting("favorite_playlist_sync", sync_info)
+        favorite, sync_info = await asyncio.to_thread(_toggle_favorite, await req.json())
         return {
-            "ok": True,
-            "favorited": fav,
-            "written_ok": sync_info.get("written_ok", False),
-            "roon_playlist_tracks": sync_info.get("matched_tracks", 0),
+            "ok": True, "favorited": favorite, "favorites_rev": db.favorites_rev,
+            "written_ok": sync_info["written_ok"], "roon_playlist_tracks": sync_info["matched_tracks"],
+            "pending_roon_scan": sync_info["pending_roon_scan"],
         }
 
     # --- Companion Features: Specs, Booklets, 3-Step Trail, Instrumental Cue, Weekly Clues, Filters, Radio Preview ---

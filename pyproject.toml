@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roon-companion"
-version = "1.1.0"
+version = "1.2.0"
 description = "A self-hosted Roon remote with multi-room playback, album version selection, synced lyrics and a tablet display."
 readme = "README.md"
 requires-python = ">=3.11"

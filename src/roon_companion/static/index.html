@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#090a0f">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/static/icon-512.png">
+<link rel="icon" type="image/png" href="/static/icon-512.png">
 <title>Roon Companion · 离线全能伴侣</title>
 <style>
 :root {
@@ -325,7 +326,16 @@ input[type="search"]::-webkit-search-decoration {
 .lyr-translate[hidden], .lyr-timing[hidden], .lyr-timing-bar[hidden] { display:none; }
 .lyr-timing-bar { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; margin:5px 12px; }
 .lyr-timing-bar > * { margin:2px 3px; }
-.lyr-timing-bar output { font-variant-numeric:tabular-nums; font-size:13px; min-width:4.2em; text-align:center; }
+.lyr-timing-field {
+  display: inline-flex; align-items: center; padding: 4px 7px; border-radius: 8px;
+  background: var(--glass); border: 1px solid var(--border); color: var(--muted);
+}
+.lyr-timing-field:focus-within { border-color: var(--gold); }
+.lyr-timing-input {
+  width: 4.4em; padding: 0; border: 0; outline: 0; background: transparent;
+  color: var(--text); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums;
+  text-align: right; margin-right: 4px;
+}
 .ne-owned {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 30px; padding: 0 10px; border-radius: 999px;
@@ -2541,7 +2551,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
           <div style="display:flex;align-items:center">
             <button class="btn sm" style="margin-right:6px" onclick="openRadioPreview('')" title="试听前预览 5 张并支持锁定重抽">预览重抽</button>
-            <button class="btn sm gold" onclick="refreshNativeRadio()" title="同步 11 个 Roon 本地歌单" aria-label="同步 11 个 Roon 本地歌单">同步歌单</button>
+            <button class="btn sm gold" onclick="refreshNativeRadio()" title="同步 Roon 本地歌单" aria-label="同步 Roon 本地歌单">同步歌单</button>
           </div>
         </div>
         <div id="nativeStationList" class="nat-pill-list" style="margin-top:4px"></div>
@@ -2630,7 +2640,10 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <div class="recent-section" id="libRecentCard" style="display:none">
         <div class="sec-head" style="margin-top:4px;margin-bottom:10px">
           <div class="sec-title">最近加入</div>
-          <div class="sec-sub">最新 10 张</div>
+          <div style="display:flex;align-items:center">
+            <div id="libRecentSub" class="sec-sub">最新 30 张</div>
+            <button id="btnLibRecentMore" type="button" class="btn sm" style="margin-left:8px;display:none" onclick="loadMoreRecentAlbums()">展开更多</button>
+          </div>
         </div>
         <div id="libRecentGrid" class="recent-grid"></div>
       </div>
@@ -2665,7 +2678,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
   <!-- TAB 5: MINE (Balanced Equal-Height 2-Column Console) -->
   <section id="tab-mine" class="page">
     <div class="two-col-grid">
-      <!-- LEFT COLUMN: 听歌记录 -> 音量上限 -> 实用按钮 -->
+      <!-- LEFT COLUMN: 听歌记录 -> 播放位置书签 -> 三层收藏 -> 服务与接口设置 -->
       <div class="mine-col">
         <div class="card">
           <div class="sec-head" style="margin-top:0">
@@ -2678,14 +2691,6 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             <div class="stat-box"><div id="stMin" class="stat-v">0</div><div class="stat-k">曲目总长(分)</div></div>
           </div>
           <div id="statsDetail"></div>
-        </div>
-
-        <div id="mineGuardCard" class="card mine-flex-grow">
-          <div class="sec-head" style="margin-top:0">
-            <div class="sec-title">音量上限</div>
-            <div class="sec-sub">防误触保护</div>
-          </div>
-          <div id="guardSliders"></div>
         </div>
 
         <div class="card">
@@ -2718,13 +2723,9 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:0">
-          <button class="btn danger" style="height:44px;font-size:13px" onclick="doPauseAll()">暂停全部区域</button>
-          <button class="btn" style="height:44px;font-size:13px" onclick="refreshLib()">刷新曲库索引</button>
-        </div>
       </div>
 
-      <!-- RIGHT COLUMN: 睡眠定时 -> 音乐闹钟 -> 扫码连接 -> 快捷指令 -->
+      <!-- RIGHT COLUMN: 睡眠定时 -> 音乐闹钟 -> 音量上限 -> 扫码连接 -> 快捷指令 -> 全局控制 -->
       <div class="mine-col">
         <div class="card">
           <div class="sec-head" style="margin-top:0">
@@ -2780,6 +2781,15 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
           <div id="alarmList"></div>
         </div>
+
+        <div id="mineGuardCard" class="card">
+          <div class="sec-head" style="margin-top:0">
+            <div class="sec-title">音量上限</div>
+            <div class="sec-sub">防误触保护</div>
+          </div>
+          <div id="guardSliders"></div>
+        </div>
+
         <div id="mineQrCard" class="card mine-flex-grow">
           <div class="sec-head" style="margin-top:0">
             <div class="sec-title">扫码连接</div>
@@ -2804,6 +2814,11 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             </div>
             <div id="shortcutList"></div>
           </div>
+        </div>
+
+        <div id="mineGlobalActions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:0">
+          <button class="btn danger" style="height:44px;font-size:13px" onclick="doPauseAll()">暂停全部区域</button>
+          <button class="btn" style="height:44px;font-size:13px" onclick="refreshLib()">刷新曲库索引</button>
         </div>
       </div>
     </div>
@@ -3181,7 +3196,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
           <div class="set-grid-2" style="margin-top:8px">
             <div class="set-row">
-              <div class="set-label-line"><span class="set-label">本地 11 电台轮换周期（天）</span></div>
+              <div class="set-label-line"><span class="set-label">本地电台轮换周期（天）</span></div>
               <input id="setRotationDays" type="number" min="1" max="30" value="7" class="text-in" style="height:38px;font-size:13px;width:100%">
             </div>
             <div class="set-row">
@@ -3268,6 +3283,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 
 <script src="/static/assets.js"></script>
 <script src="/static/lyric-timing.js"></script>
+<script src="/static/playback-state.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s !== null && s !== undefined ? s : '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -3764,24 +3780,25 @@ function switchTab(tab) {
 
 /* --- WebSocket + Live Sync (with HTTP fallback for iOS 12 / old iPads) --- */
 let wsSock = null;
-let _lastStateSeq = -1;
+const acceptPlaybackState = createPlaybackStateOrder();
+const playbackProgress = createPlaybackProgress();
 let _pollReqSerial = 0;
-let _lastWsAppliedAt = 0;
 function applyIncomingState(d, source, reqStartedAt) {
-  if (!d) return;
-  if (d.state_seq !== undefined && d.state_seq !== null) {
-    var seq = Number(d.state_seq);
-    if (!isNaN(seq)) {
-      if (seq <= _lastStateSeq) return;
-      _lastStateSeq = seq;
-    }
-  } else if (source === 'http' && reqStartedAt && _lastWsAppliedAt > reqStartedAt) {
-    return;
+  const now = performance.now();
+  const accepted = acceptPlaybackState(d, source, reqStartedAt, now);
+  if (!accepted) return;
+  if (accepted === 'restart') {
+    playbackProgress.reset();
+    isSeeking = false;
   }
-  if (source === 'ws') _lastWsAppliedAt = performance.now();
+  const favoritesChanged = state && (state.favorites_rev !== d.favorites_rev || accepted === 'restart');
   state = d;
-  lastStateTs = performance.now();
+  lastStateTs = now;
   lastSyncWallTs = Date.now();
+  if (favoritesChanged) {
+    if (activeTab === 'mine') loadLayeredFavorites(false);
+    if (activeTab === 'radio') loadNativeRadioStatus();
+  }
   renderState();
 }
 function pollStateOnce() {
@@ -3835,7 +3852,7 @@ function actionIconSvg(kind, filled) {
 }
 function stationIcon(id) {
   return ({
-    hits: 'zap', deep_cuts: 'star', new_arrivals: 'spark', live: 'mic',
+    favorites: 'heart', hits: 'zap', deep_cuts: 'star', new_arrivals: 'spark', live: 'mic',
     chinese: 'mic', japanese: 'note', western: 'note', groove: 'headphones',
     jazz: 'headphones', classical: 'composer', ost: 'film',
     jazz_night: 'moon', classical_hall: 'composer', ost_cinema: 'film',
@@ -4100,19 +4117,20 @@ async function syncNowFavorite(np) {
     _favTrackState = false;
     updateFavBtnUI();
   }
-  if (sig === _favTrackVerifiedSig || sig === _favTrackInFlightSig) return;
-  _favTrackInFlightSig = sig;
+  var request = JSON.stringify([sig, state && state.server_boot_id, state && state.favorites_rev]);
+  if (request === _favTrackVerifiedSig || request === _favTrackInFlightSig) return;
+  _favTrackInFlightSig = request;
   try {
     var r = await api('/api/favorite/check?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || ''));
-    if (_favTrackSig === sig) {
-      _favTrackVerifiedSig = sig;
+    if (_favTrackSig === sig && _favTrackInFlightSig === request) {
+      _favTrackVerifiedSig = request;
       _favTrackState = !!(r && r.favorited);
       updateFavBtnUI();
     }
   } catch (e) {
-    if (_favTrackSig === sig) _favTrackVerifiedSig = '';
+    // A later state refresh can retry.
   } finally {
-    if (_favTrackInFlightSig === sig) _favTrackInFlightSig = '';
+    if (_favTrackInFlightSig === request) _favTrackInFlightSig = '';
   }
 }
 async function toggleNowFavorite() {
@@ -5306,12 +5324,17 @@ function renderTimingControls(zone) {
     if (!timingDraft) { bar.textContent = ''; return; }
     if (!bar.firstChild) {
       bar.innerHTML = timingButton(L('提前', 'Earlier'), 'stepLyricTiming(-100)', false) +
-        '<output aria-live="polite"></output>' + timingButton(L('延后', 'Later'), 'stepLyricTiming(100)', false) +
+        '<label class="lyr-timing-field"><input type="text" inputmode="decimal" class="lyr-timing-input" aria-label="' +
+          esc(L('歌词偏移秒数', 'Lyric offset in seconds')) +
+          '" onchange="commitLyricTimingInput(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}">s</label>' +
+        timingButton(L('延后', 'Later'), 'stepLyricTiming(100)', false) +
         timingButton(L('保存', 'Save'), 'saveLyricTiming()', true) + timingButton(L('取消', 'Cancel'), 'closeLyricTiming()', false);
     }
     var buttons = bar.querySelectorAll('button');
     var ms = timingDraft.ms;
-    bar.querySelector('output').textContent = (ms > 0 ? '+' : '') + (ms / 1000).toFixed(1) + ' s';
+    var input = bar.querySelector('.lyr-timing-input');
+    input.disabled = timingDraft.busy;
+    if (document.activeElement !== input) input.value = formatTimingSeconds(ms);
     buttons.forEach(function(btn,index){ btn.disabled = timingDraft.busy || (index === 2 && !ms); });
   });
 }
@@ -5329,11 +5352,30 @@ function toggleLyricTiming() {
   timingDraft = {key:timingContext(zone), ms:0, busy:false};
   renderTimingControls(zone);
 }
+function formatTimingSeconds(ms) {
+  return (ms > 0 ? '+' : '') + (ms / 1000).toFixed(ms % 100 === 0 ? 1 : 2);
+}
 function stepLyricTiming(step) {
+  if (timingDraft) applyLyricTimingOffset(timingDraft.ms + step);
+}
+function commitLyricTimingInput(input) {
+  if (!timingDraft || timingDraft.busy) return;
+  const raw = input.value.normalize('NFKC').trim().replace(/[−–—]/g, '-').replace(/[,。]/g, '.');
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
+    applyLyricTimingOffset(Math.round(Number(raw) * 100) * 10);
+  } else if (raw) {
+    toast(L('请输入有效秒数', 'Enter a valid number of seconds'));
+  }
+  if (timingDraft) input.value = formatTimingSeconds(timingDraft.ms);
+}
+function applyLyricTimingOffset(value) {
   var zone = getZone(), draft = timingDraft;
   if (!draft || draft.busy || !zone || timingContext(zone) !== draft.key) return;
-  var value = draft.ms + step, lines = zone.lyrics.lines;
-  if (Math.abs(value) > 300000) return;
+  var lines = zone.lyrics.lines;
+  if (!Number.isFinite(value) || Math.abs(value) > 300000) {
+    toast(L('偏移范围为 ±300 秒', 'Offset must be within ±300 seconds'));
+    return;
+  }
   for (var i = 1; i < lines.length; i++) {
     if (lines[i].t !== lines[i-1].t && Math.round(lines[i].t * 1000) + value <= 0) {
       toast(L('再提前会让两行歌词同时到达开头', 'Two lines would start together')); return;
@@ -5559,12 +5601,7 @@ if ($('ipadLyricsScroll')) {
 }
 
 function getLiveSeek(cur) {
-  const np = cur && cur.now_playing;
-  if (!np) return 0;
-  let pos = np.seek_position || 0;
-  if (cur.state === 'playing') pos += (performance.now() - lastStateTs) / 1000;
-  if (np.length > 0) pos = Math.min(np.length, pos);
-  return Math.max(0, pos);
+  return playbackProgress.positionAt(cur, lastStateTs, performance.now());
 }
 
 function updateSeekUI() {
@@ -5630,11 +5667,17 @@ function syncLyricsHighlight(forceScroll) {
 setInterval(updateSeekUI, 250);
 
 /* --- Controls --- */
-$('seekBar').addEventListener('input', e => { isSeeking = true; $('tCur').textContent = fmtTime(e.target.value); });
-$('seekBar').addEventListener('change', async e => {
-  isSeeking = false;
-  await seekTo(Math.floor(Number(e.target.value)));
+let seekDragKey = '';
+$('seekBar').addEventListener('input', e => {
+  if (!isSeeking) seekDragKey = playbackTrackKey(getZone());
+  isSeeking = true;
+  $('tCur').textContent = fmtTime(e.target.value);
 });
+$('seekBar').addEventListener('change', e => {
+  isSeeking = false;
+  if (seekDragKey === playbackTrackKey(getZone())) seekTo(Math.floor(Number(e.target.value)));
+});
+$('seekBar').addEventListener('pointercancel', () => { isSeeking = false; });
 function handleControlError(err, fallbackMsg) {
   var msg = (err && err.message) ? err.message : fallbackMsg;
   if (err && err.status === 409 && err.data && err.data.error === 'zone_unavailable') {
@@ -5646,11 +5689,16 @@ function handleControlError(err, fallbackMsg) {
 }
 async function seekTo(sec) {
   const cur = getZone(); if (!cur) return;
+  const target = Math.floor(sec);
+  const ticket = playbackProgress.seek(cur, target, performance.now());
+  updateSeekUI();
   try {
-    const r = await api('/api/seek', { zone_id: cur.zone_id, seconds: Math.floor(sec) });
-    if (!r || r.ok === false) toast(formatApiErrorDetail(r, '进度跳转失败'));
+    const r = await api('/api/seek', { zone_id: cur.zone_id, seconds: target });
+    if (!r || r.ok === false) throw new Error(formatApiErrorDetail(r, L('进度跳转失败', 'Could not seek')));
   } catch (e) {
-    handleControlError(e, '进度跳转失败');
+    playbackProgress.fail(ticket);
+    updateSeekUI();
+    handleControlError(e, L('进度跳转失败', 'Could not seek'));
   }
 }
 async function doCtrl(action) {
@@ -6086,14 +6134,15 @@ async function loadNativeRadioStatus() {
       $('nativeStationList').innerHTML = _nativeStations.map((s, i) => {
         var cleanLabel = String(s.name || '').replace(/^\d+\s+/, '').replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim() || s.name;
         var segs = cleanLabel.split(' · ');
-        var mainT = segs[0] || cleanLabel;
-        var subT = segs.slice(1).join(' · ') || (s.zone === 'musicfinal' ? '主库精选' : (s.zone + '专区'));
+        var mainT = s.id === 'favorites' ? L('红心电台', 'Favorites Radio') : (segs[0] || cleanLabel);
+        var subT = s.id === 'favorites' ? L('每轮最多 60 首收藏', 'Up to 60 favorites per round') :
+          (segs.slice(1).join(' · ') || s.zone);
         var bg = s.gradient || 'linear-gradient(135deg,#2a2a35,#4a4a5e)';
         var ico = actionIconSvg(stationIcon(s.id), false);
         var covHtml = s.cover_url
           ? `<img class="nat-cov" loading="lazy" src="${esc(assetUrl(s.cover_url))}" style="background:${bg}" alt="">`
           : `<div class="nat-cov" style="background:${bg}">${ico}</div>`;
-        var cntTxt = s.track_count ? `${s.track_count} 首` : '';
+        var cntTxt = s.track_count ? s.track_count + L(' 首', ' tracks') : '';
         return `<button class="nat-pill" onclick="playNativeStationIdx(${i})">${covHtml}<span class="nat-meta"><span class="nat-pill-main">${esc(mainT)}</span><span class="nat-pill-sub">${esc(subT)}</span>${cntTxt ? `<span class="nat-pill-cnt">${esc(cntTxt)}</span>` : ''}</span></button>`;
       }).join('');
     }
@@ -6101,15 +6150,19 @@ async function loadNativeRadioStatus() {
 }
 
 async function playNativeStationIdx(i) {
-  const st = _nativeStations[i];
-  if (!st) return;
-  const cur = getZone();
-  toast(`正在开启原生电台：${st.name}...`);
+  const station = _nativeStations[i];
+  if (!station) return;
+  const isFavorites = station.id === 'favorites';
+  const name = isFavorites ? L('红心电台', 'Favorites Radio') : station.name;
+  const zone = playbackZoneId();
   try {
-    const r = await api('/api/playlists/play', { zone_id: playbackZoneId(), title: st.name, action: 'Play Now' });
-    toast((r && r.message) || (r && r.ok ? `已开始播放：${st.name}` : '请先在 Roon 中确认歌单'));
+    const response = isFavorites
+      ? await api('/api/native_radio/favorites/play', {zone_id: zone})
+      : await api('/api/playlists/play', {zone_id: zone, title: station.name, action: 'Play Now'});
+    toast(response && response.ok ? L('已开始播放 ', 'Playing ') + name :
+      formatApiErrorDetail(response, L('请先在 Roon 中确认歌单', 'Check that the playlist is available in Roon')));
   } catch (e) {
-    handleControlError(e, '播放原生电台失败');
+    handleControlError(e, L('播放原生电台失败', 'Could not play the station'));
   }
 }
 
@@ -6172,24 +6225,48 @@ function renderGenres() {
   }
 }
 
-/* --- TAB 2: APPLE / NETEASE UNIFIED OMNI-SEARCH + RECENT 10 + GENRE EXPLORER --- */
+/* --- TAB 2: APPLE / NETEASE UNIFIED OMNI-SEARCH + RECENT ALBUMS + GENRE EXPLORER --- */
 const DEFAULT_QUICK_SEARCHES = ['贝多芬第九', '肖邦', '王菲', '久石让', 'Miles Davis', '坂本龙一', '陈奕迅', '自新大陆'];
-async function loadRecentAddedAlbums() {
+let _recentAddedLimit = 30;
+let _recentAddedRequest = 0;
+async function loadRecentAddedAlbums(limit) {
+  var lim = limit || _recentAddedLimit;
+  var request = ++_recentAddedRequest;
   try {
-    const r = await api('/api/library/recent_albums?limit=10');
+    const r = await api('/api/library/recent_albums?limit=' + lim);
+    if (request !== _recentAddedRequest) return;
+    _recentAddedLimit = lim;
     _recentAddedAlbums = (r && r.albums) || [];
     renderRecentAddedAlbums();
   } catch (e) {}
 }
+function loadMoreRecentAlbums() {
+  var nextLim = _recentAddedLimit < 60 ? 60 : 30;
+  loadRecentAddedAlbums(nextLim);
+}
 function renderRecentAddedAlbums() {
   var card = $('libRecentCard');
   var grid = $('libRecentGrid');
+  var sub = $('libRecentSub');
+  var moreBtn = $('btnLibRecentMore');
   if (!card || !grid) return;
   if (!_recentAddedAlbums.length) {
     card.style.display = 'none';
     return;
   }
   card.style.display = 'block';
+  if (sub) sub.textContent = L('最新 ', 'Latest ') + _recentAddedAlbums.length + L(' 张', ' albums');
+  if (moreBtn) {
+    if (_recentAddedLimit < 60 && _recentAddedAlbums.length >= 30) {
+      moreBtn.style.display = 'inline-flex';
+      moreBtn.textContent = L('展开至 60 张', 'Show up to 60');
+    } else if (_recentAddedLimit >= 60 && _recentAddedAlbums.length > 30) {
+      moreBtn.style.display = 'inline-flex';
+      moreBtn.textContent = L('收起至 30 张', 'Show 30');
+    } else {
+      moreBtn.style.display = 'none';
+    }
+  }
   grid.innerHTML = _recentAddedAlbums.map((a, i) => `
     <div class="recent-card" onclick="openRecentAddedIdx(${i})">
       <div class="recent-cov-wrap">
@@ -6278,7 +6355,7 @@ function onLibSearch(immediate) {
     $('libSearchPane').style.display = 'block';
     $('libResults').innerHTML = '<div class="card" style="text-align:center;color:var(--muted);font-size:13px">正在全库搜索歌曲、专辑、艺术家与作曲家...</div>';
     try {
-      const r = await api(`/api/library/omni_search?q=${encodeURIComponent(q)}&limit=40`);
+      const r = await api(`/api/library/omni_search?q=${encodeURIComponent(q)}&limit=80`);
       if (generation !== searchGeneration) return;
       omniData = {
         query: q,
@@ -6373,11 +6450,11 @@ function renderOmniResults() {
 
   // 3. Albums
   if ((isAll || omniFilter === 'albums') && albs.length) {
-    const show = isAll ? albs.slice(0, 6) : albs;
+    const show = isAll ? albs.slice(0, 12) : albs;
     html += `<div class="omni-sec">
       <div class="omni-sec-head">
         <div class="omni-sec-title">${actionIconSvg('disc', false)}专辑</div>
-        ${isAll && albs.length > 6 ? `<button class="omni-sec-more" onclick="setOmniFilter('albums')">查看全部 ${albs.length} 张 ›</button>` : ''}
+        ${isAll && albs.length > 12 ? `<button class="omni-sec-more" onclick="setOmniFilter('albums')">查看全部 ${albs.length} 张 ›</button>` : ''}
       </div>
       <div class="omni-list">${show.map((a, i) => `
         <div class="omni-row" onclick="openOmniAlbumIdx(${i})">
@@ -6959,7 +7036,7 @@ async function toggleAutoRadio() {
   }
 }
 async function refreshNativeRadio() {
-  toast('正在为 11 个原生电台歌单重新抽选曲目...');
+  toast(L('正在为本地电台挑选曲目…', 'Selecting tracks for local radio…'));
   try {
     const r = await api('/api/native_radio/refresh', {});
     toast((r && r.ok) ? `已刷新 ${r.stations.length} 个原生 Roon 电台歌单` : formatApiErrorDetail(r, '刷新失败'));
@@ -7061,7 +7138,7 @@ function renderLayeredFavorites(d) {
   var hearts = d.companion_hearts || {};
   var later = d.concert_listen_later || {};
   var pls = d.roon_playlists || {};
-  var syncText = hearts.synced ? L('已同步 M3U8', 'M3U8 synced') : L('尚未同步 M3U8', 'M3U8 has not synced');
+  var syncText = hearts.written_ok ? L('已导出 M3U8，Roon 扫描后可用', 'M3U8 available after Roon scans it') : L('尚未导出 M3U8', 'M3U8 has not been exported');
   var syncErr = hearts.written_ok === false ? L('红心 M3U8 写入未确认', 'M3U8 sync could not be confirmed') : '';
   var heartItems = (hearts.items || []).slice(0, 4);
   var laterItems = (later.items || []).slice(0, 3);
@@ -7101,7 +7178,7 @@ function renderLayeredFavorites(d) {
       '<div class="stat-box"><div class="stat-v">' + esc(String(pls.count || 0)) + '</div><div class="stat-k">Roon 歌单</div></div>' +
     '</div>' +
     '<div style="font-size:11.5px;line-height:1.5;padding:7px 9px;border-radius:10px;background:rgba(255,255,255,0.035);border:1px solid var(--border);color:' + (syncErr ? '#fca5a5' : 'var(--muted)') + '">' +
-      esc(syncErr || syncText) + (hearts.written_ok === false ? '<button type="button" class="btn sm" onclick="syncLayeredFavorites()">' + L('重试', 'Retry') + '</button>' : '') +
+      esc(syncErr || syncText) + ' <button type="button" class="btn sm" onclick="syncLayeredFavorites()">' + L('同步红心', 'Sync favorites') + '</button>' +
     '</div>' +
     rowsHtml;
 }
@@ -7654,7 +7731,7 @@ var _I18N_TEXT_MAP = {
   '服务端播放与电台偏好': 'Server Playback & Radio',
   '全局默认音区': 'Global Default Zone',
   '全局音量上限': 'Global Volume Ceiling',
-  '本地 11 电台轮换周期（天）': 'Local Radio Rotation (Days)',
+  '本地电台轮换周期（天）': 'Local Radio Rotation (Days)',
   '品味分析自动更新周期': 'Taste Analysis Interval',
   '播完自动同流派续播': 'Auto-Continue Similar Albums',
   '与「随心听」底部开关双向同步': 'Synced with the Radio tab toggle',
@@ -8373,7 +8450,7 @@ async function runFilterBookmarkIdx(i) {
   try {
     var d = await api('/api/filter_bookmarks/run', { criteria: fb.criteria || {} });
     _filterHitAlbums = (d && d.albums) || [];
-    var rowsHtml = _filterHitAlbums.slice(0, 10).map(function(a, idx) {
+    var rowsHtml = _filterHitAlbums.slice(0, 48).map(function(a, idx) {
       var img = a.image_key ? '<img class="trail-cov" style="width:42px;height:42px" src="' + esc(coverUrl(a.image_key, 120)) + '" alt="">' : '<div class="trail-cov" style="width:42px;height:42px"></div>';
       var unp = a.days_unplayed ? (a.days_unplayed + '天未听') : '尚未播放';
       return '<div class="bm-row">' + img +

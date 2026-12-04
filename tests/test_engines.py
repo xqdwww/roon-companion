@@ -258,7 +258,8 @@ def test_app_pwa_manifest_and_extended_endpoints():
 
         native = client.get("/api/native_radio/status")
         assert native.status_code == 200
-        assert len(native.json()["stations"]) == 11
+        assert len(native.json()["stations"]) == 12
+        assert native.json()["stations"][0]["id"] == "favorites"
 
         fb = client.post("/api/filter_bookmarks", json={"name": "Night Jazz", "criteria": {"genre": "Jazz"}})
         assert fb.status_code == 200

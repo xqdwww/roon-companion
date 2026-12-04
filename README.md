@@ -31,7 +31,7 @@ Roon Companion runs on your computer and connects to your Roon Server. Use the �
 
 Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
 
-[Download v1.1.0 and read the release notes](https://github.com/xqdwww/roon-companion/releases/tag/v1.1.0)
+[Download v1.2.0](https://github.com/xqdwww/roon-companion/archive/refs/tags/v1.2.0.zip) · [Release notes](CHANGELOG.md#120--2026-12-04)
 
 ---
 
@@ -40,7 +40,7 @@ Screenshots use a fictional library, original artwork and lyrics, and sample roo
 Requires **Python 3.11+**.
 
 ```bash
-git clone --branch v1.1.0 https://github.com/xqdwww/roon-companion.git
+git clone --branch v1.2.0 https://github.com/xqdwww/roon-companion.git
 cd roon-companion
 python3 -m venv .venv
 . .venv/bin/activate
@@ -84,7 +84,7 @@ cp config.example.json config.json
 | Tier | What You Need | Features Unlocked |
 | --- | --- | --- |
 | **1. Core Remote** *(default)* | Roon Core only | Multi-zone playback, queue control, global and per-output volume ceilings, safe room selection, sleep timer fade-out, music alarms, OLED vinyl display, Warm Paper Light / Deep Slate Dark themes, iOS Shortcuts endpoints (`/api/quick/*`) |
-| **2. Local Library** *(optional)* | Set `music_root` | Embedded lyrics and timing/correction tools (FLAC/MP4/MP3/DSF), Hi-Fi recording specs & PDF booklet viewer, 6-dimension offline smart album radio, 11 curated local `.m3u8` stations, bilingual Chinese/English classical search, Daily Album audio forensics, optional Concert Hall (`/hall-app/`) |
+| **2. Local Library** *(optional)* | Set `music_root` | Embedded lyrics and timing/correction tools (FLAC/MP4/MP3/DSF), Hi-Fi recording specs & PDF booklet viewer, 6-dimension offline smart album radio, 12 curated local `.m3u8` stations, bilingual Chinese/English classical search, Daily Album audio forensics, optional Concert Hall (`/hall-app/`) |
 | **3. Online & AI Add-Ons** *(optional, in `⚙ Settings`)* | Toggle / configure in Web UI | Unified AI interface (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, OpenAI-compatible gateways), 8 online music catalog adapters (Apple Music, NetEase Cloud Music, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom), LRCLIB/NetEase lyrics fallback, live bilingual AI translation, curated Hi-Fi live radio |
 
 ---
@@ -95,7 +95,8 @@ cp config.example.json config.json
 - **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Find and preview lyrics, adjust timing, or restore your previous lyrics from the remote. Optional AI translation refreshes both screens automatically. The display features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
 - **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
 - **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `Beethoven 9`, `贝多芬第九`, `自新大陆`, `Chopin Nocturnes`), 41-genre explorer, Recently Added wall, and reusable filter bookmarks. Search includes recording lengths and recognizes act numbers such as Act III and 第三幕.
-- **Smart Album Radio & 11 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 11 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation and recoverable updates. Preview up to five releases, then play now, queue, or add next. Lossless bookmarks require every indexed track to be lossless. Also includes 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
+- **Favorites sync and radio** — Companion reads the Roon `最爱` and `Favorites` playlists and tags. It exports Companion hearts as M3U8 playlists for Roon to scan. Set `music_root` and, when needed, `music_zones` to match watched storage directories. Favorites Radio rotates up to 60 tracks from a single configured partition per round. Use **Sync favorites** in Mine to import again and export now.
+- **Smart Album Radio & 12 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 12 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation and recoverable updates. Preview up to five releases, then play now, queue, or add next. Lossless bookmarks require every indexed track to be lossless. Also includes 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
 - **Daily Album Editorial & Listening Insights**: Daily album spotlight (`daily_album.py`) with local bit-depth / sample-rate / credit forensics, listening trend analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
 - **Optional Classical & Jazz Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). Generate a local `catalogue.json` via `roon-companion scan-hall` to unlock standalone or embedded (`?embed=1`) browsing, side-by-side version comparisons, and dual timed whole-work listening plans with single-unit swap. Availability is cached, hidden views pause polling, and a local guide is available when AI is offline.
 - **Room Safety & Saved Listening** — The global and per-output ceilings apply to live changes and sleep recovery. Save a playback position and see your Companion hearts, Concert Hall plans, and Roon playlists in Mine.
@@ -168,7 +169,7 @@ src/roon_companion/
 ├── lyrics_db.py            # SQLite index, embedded/LRC/LRCLIB lyrics, favorites, alarms, history
 ├── classical_search.py     # Bilingual Chinese/English classical work & composer search index
 ├── smart_radio.py          # 6-dimension offline album affinity engine
-├── radio_playlists.py      # 11 tailored native Roon .m3u8 radio playlist generator
+├── radio_playlists.py      # 12 native Roon .m3u8 radio playlist generator
 ├── daily_album.py          # Daily editorial album pick & audio forensics
 ├── taste_analyzer.py       # Listening trend analyzer & out-of-library discovery
 ├── companion_features.py   # Specs, realpath-jailed booklets, 3-step trail, cues, weekly clues

@@ -268,8 +268,8 @@ class SmartRadioEngine:
 
     @property
     def needs_profile_refresh(self):
-        return any(
-            p.get("schema_version") != 2 or not {"image_key", "lossless_status", "roon_album"} <= p.keys()
+        return not self.profiles or any(
+            p.get("schema_version") != 2 or not {"image_key", "lossless_status", "roon_album", "first_seen"} <= p.keys()
             for p in self.profiles.values()
         )
 
@@ -363,6 +363,7 @@ class SmartRadioEngine:
             else:
                 meta_res = {}
 
+            first_seen_by_dir = {p.get("dir"): p.get("first_seen") for p in self.profiles.values()}
             new_profiles = {}
             for alb_dir, info in alb_dirs.items():
                 key = info["key"]
@@ -397,6 +398,12 @@ class SmartRadioEngine:
                 c_era = _detect_classical_era(info["roon_artist"], info["roon_title"], comp, alb_dir) if info["zone"] == "古典" else ""
 
                 status, lossless = album_lossless(info["paths"])
+                first_seen = first_seen_by_dir.get(alb_dir)
+                if not first_seen:
+                    try:
+                        first_seen = getattr(os.stat(alb_dir), "st_birthtime", t0)
+                    except OSError:
+                        first_seen = t0
                 release = info["release"]
                 new_profiles[key] = {
                     "schema_version": 2,
@@ -418,6 +425,7 @@ class SmartRadioEngine:
                     "composer": comp,
                     "classical_era": c_era,
                     "track_count": len(info["paths"]),
+                    "first_seen": first_seen,
                     "dir": alb_dir,
                 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 · 2026-12-04
+
+- Import changes from Roon Favorites playlists and tags. Export Companion hearts as recoverable M3U8 files in configured library partitions. A failed Roon read preserves existing hearts, and Roon removals preserve release-specific Companion hearts.
+- Put Favorites Radio first among 12 native stations. Rotate up to 60 tracks from one watched partition per round, prioritizing tracks outside the recent rotation, and support shuffle in the selected room.
+- Keep progress stable on the remote and display through Roon metadata updates, manual seeks and server restarts. Recover playback in stopped rooms where Roon supports going back to the previous track.
+- Show up to 60 recent additions, 48 albums per filter bookmark and 80 albums in omni-search, with 12 albums in the All preview.
+- Balance the Mine columns, make display seeking keyboard-accessible and accept direct numeric lyric timing adjustments.
+- Use unique temporary files for JSON cache and playlist state updates.
+
 ## 1.1.0 · 2026-12-02
 
 ### Playback and library

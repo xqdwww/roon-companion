@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#040508">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/static/icon-512.png">
+<link rel="icon" type="image/png" href="/static/icon-512.png">
 <title>Roon OLED 黑胶歌词副屏</title>
 <style>
 :root {
@@ -253,9 +254,15 @@ html, body {
 /* Progress Bar */
 .prog-wrap { width: 100%; max-width: 350px; margin-top: 18px; }
 .prog-track {
-  width: 100%; height: 6px; border-radius: 999px;
-  background: rgba(255,255,255,0.16); overflow: hidden; cursor: pointer;
+  position: relative; width: 100%; height: 6px; border-radius: 999px;
+  background: rgba(255,255,255,0.16);
 }
+.prog-track:focus-within { outline: 2px solid var(--gold); }
+.prog-seek {
+  position: absolute; top: 50%; left: 0; width: 100%; height: 24px;
+  transform: translateY(-50%); margin: 0; opacity: 0; cursor: pointer;
+}
+.prog-seek:disabled { cursor: default; }
 .prog-fill {
   height: 100%; width: 0%; border-radius: 999px;
   background: linear-gradient(90deg, var(--gold), #fff);
@@ -529,7 +536,10 @@ html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
     <div id="dArtist" class="meta-sub">正在连接 Roon...</div>
     <div id="dAlbum" class="meta-alb"></div>
     <div class="prog-wrap">
-      <div class="prog-track" onclick="clickProgress(event)"><div id="progFill" class="prog-fill"></div></div>
+      <div class="prog-track">
+        <div id="progFill" class="prog-fill"></div>
+        <input type="range" id="displaySeek" class="prog-seek" min="0" max="100" step="1" value="0" aria-label="播放进度" disabled>
+      </div>
       <div class="prog-times"><span id="dCur">0:00</span><span id="dTot">0:00</span></div>
     </div>
   </div>
@@ -569,6 +579,7 @@ html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
 
 <script src="/static/assets.js"></script>
 <script src="/static/lyric-timing.js"></script>
+<script src="/static/playback-state.js"></script>
 <script>
 var $ = function(id) { return document.getElementById(id); };
 var esc = function(s) {
@@ -612,7 +623,9 @@ var pausedSince = null;
 var lastLyrSig = '', activeIdx = -1, hudTimer = null;
 var standbyDaily = null;
 var standbyDailyDate = '';
-var lastStateSeq = -1;
+var acceptPlaybackState = createPlaybackStateOrder();
+var playbackProgress = createPlaybackProgress();
+var displaySeekDrag = "";
 var wakeSentinel = null, wakeOn = false;
 var dimLevel = Number(localStorage.getItem('roon_disp_dim') || 0);
 var fontScaleLevel = Number(localStorage.getItem('roon_disp_font_scale') || 0);
@@ -983,20 +996,32 @@ function stepVol(delta) {
   });
 }
 function seekTo(sec) {
-  var z = getZone(); if (!z) return;
-  postJson('/api/seek', {zone_id: z.zone_id, seconds: Math.floor(sec)}).then(function(result) {
+  var zone = getZone();
+  if (!zone) return;
+  var target = Math.floor(sec);
+  var ticket = playbackProgress.seek(zone, target, performance.now());
+  tick();
+  postJson('/api/seek', {zone_id: zone.zone_id, seconds: target}).then(function(result) {
     if (!result || result.ok === false) {
+      playbackProgress.fail(ticket);
+      tick();
       showToast(extractErrMsg(result, '进度跳转失败'));
     }
   });
 }
-function clickProgress(e) {
-  var z = getZone(); var np = z && z.now_playing;
-  if (!np || !np.length) return;
-  var r = e.currentTarget.getBoundingClientRect();
-  var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-  seekTo(ratio * np.length);
-}
+$('displaySeek').addEventListener('input', function(e) {
+  var zone = getZone();
+  if (!displaySeekDrag) displaySeekDrag = playbackTrackKey(zone);
+  if (zone && zone.now_playing && zone.now_playing.length) {
+    paintDisplayProgress(Number(e.target.value), zone.now_playing.length);
+  }
+});
+$('displaySeek').addEventListener('change', function(e) {
+  var drag = displaySeekDrag;
+  displaySeekDrag = '';
+  if (drag && drag === playbackTrackKey(getZone())) seekTo(Number(e.target.value));
+});
+$('displaySeek').addEventListener('pointercancel', function() { displaySeekDrag = ''; });
 function resumeFromClock() {
   forceClock = false;
   $('btnClock').classList.remove('active');
@@ -1048,21 +1073,16 @@ function playStandbyDaily() {
 /* Resilient WebSocket + HTTP Polling Fallback (100% iOS 12.5.8 safe!) */
 var wsSock = null;
 var pollReqSerial = 0;
-var lastWsAppliedAt = 0;
 function applyState(d, source, reqStartedAt) {
-  if (!d) return;
-  if (d.state_seq !== undefined && d.state_seq !== null) {
-    var seq = Number(d.state_seq);
-    if (!isNaN(seq)) {
-      if (seq <= lastStateSeq) return;
-      lastStateSeq = seq;
-    }
-  } else if (source === 'http' && reqStartedAt && lastWsAppliedAt > reqStartedAt) {
-    return;
+  var now = performance.now();
+  var accepted = acceptPlaybackState(d, source, reqStartedAt, now);
+  if (!accepted) return;
+  if (accepted === 'restart') {
+    playbackProgress.reset();
+    displaySeekDrag = '';
   }
-  if (source === 'ws') lastWsAppliedAt = performance.now();
   state = d;
-  lastStateTs = performance.now();
+  lastStateTs = now;
   lastSyncWallTs = Date.now();
   render();
 }
@@ -1177,6 +1197,7 @@ function render() {
     $('dCur').textContent = '0:00';
     $('dTot').textContent = '0:00';
     $('progFill').style.width = '0%';
+    $('displaySeek').disabled = true;
     $('dLyrics').innerHTML = '';
     lastLyrSig = '';
     _dispLyricTimes = [];
@@ -1189,9 +1210,11 @@ function render() {
     $('dCur').textContent = '直播中';
     $('dTot').textContent = 'LIVE';
     $('progFill').style.width = '0%';
+    $('displaySeek').disabled = true;
   }
 
   var lyr = z.lyrics;
+  $('displaySeek').disabled = !np.length;
   var hasLines = !!(lyr && lyr.lines && lyr.lines.length);
   // Keep the two-column stage for instrumental/classical tracks so unique cues and queue context remain visible.
   $('stage').classList.toggle('center-mode', false);
@@ -1238,8 +1261,8 @@ function render() {
         '</div>';
       if (np.length) fetchInstrumentalCue(np);
     }
-    if (hasLines && lyr.synced) requestAnimationFrame(tick);
   }
+  tick();
 }
 
 function fetchInstrumentalCue(np) {
@@ -1267,6 +1290,11 @@ $('dLyrics').addEventListener('touchstart', function() { _dispUserScrollTs = per
 $('dLyrics').addEventListener('wheel', function() { _dispUserScrollTs = performance.now(); }, {passive: true});
 
 var WEEK = ['日','一','二','三','四','五','六'];
+function paintDisplayProgress(pos, length) {
+  $('dCur').textContent = fmt(pos);
+  $('dTot').textContent = fmt(length);
+  $('progFill').style.width = ((pos / length) * 100) + '%';
+}
 function tick() {
   var now = new Date();
   var hh = (now.getHours() < 10 ? '0' : '') + now.getHours();
@@ -1291,14 +1319,17 @@ function tick() {
     $('dCur').textContent = '直播中';
     $('dTot').textContent = 'LIVE';
     $('progFill').style.width = '0%';
+    $('displaySeek').disabled = true;
     return;
   }
-  var pos = np.seek_position || 0;
-  if (z.state === 'playing') pos += (performance.now() - lastStateTs) / 1000;
-  pos = Math.max(0, Math.min(np.length, pos));
-  $('dCur').textContent = fmt(pos);
-  $('dTot').textContent = fmt(np.length);
-  $('progFill').style.width = ((pos / np.length) * 100) + '%';
+  var pos = playbackProgress.positionAt(z, lastStateTs, performance.now());
+  var slider = $('displaySeek');
+  if (displaySeekDrag && displaySeekDrag !== playbackTrackKey(z)) displaySeekDrag = '';
+  if (!displaySeekDrag) {
+    slider.max = np.length;
+    slider.value = pos;
+    paintDisplayProgress(pos, np.length);
+  }
 
   var lyr = z.lyrics;
   if (lyr && lyr.lines && lyr.lines.length) {
@@ -1359,6 +1390,7 @@ function applyDisplayLang() {
     '返回控制台': 'Back to Remote',
     '立即整张播放今日一碟': 'Play Daily Album Now'
   };
+  $('displaySeek').setAttribute('aria-label', 'Playback position');
   $('btnDispMore').title = 'More actions';
   $('btnDispMore').setAttribute('aria-label', 'More actions');
   var nodes = document.querySelectorAll('#dispMoreMenu span, #clkDBtnTxt');

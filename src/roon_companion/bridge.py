@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import random
@@ -20,6 +21,7 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 from typing import Callable, Optional
+from uuid import uuid4
 
 from roonapi import RoonApi
 from roonapi.roonapisocket import RoonApiWebSocket
@@ -337,6 +339,18 @@ class CompanionRoonSocket(RoonApiWebSocket):
         if isinstance(frame, bytes) and frame:
             super().on_message(socket, frame)
 
+    def on_error(self, socket, error=None):
+        # websocket-client already logs transport errors from run_forever.
+        pass
+
+    def run(self):
+        had_error = self._socket.run_forever(ping_interval=10)
+        if not self._exit:
+            if not had_error:
+                logging.getLogger(__name__).warning("Roon connection closed unexpectedly")
+            self._exit = True
+            self.failed_state = True
+
 
 class CompanionRoonApi(RoonApi):
     def _server_setup(self, host, port):
@@ -400,10 +414,12 @@ class RoonBridge:
         self._subscribed_queue_zones: set[str] = set()
         self._queue_socket = None
         self.lyrics_cache: dict[tuple[str, str, str], dict] = {}
-        self._live_seek: dict[str, tuple[str, float, float]] = {}
+        self._live_seek: dict[str, tuple[str, float, float, bool]] = {}
+        self._seek_requests: dict[str, object] = {}
         self._last_indexed_count = getattr(db, "indexed_count", 0) if db else 0
         self._playback_sessions: dict[str, PlaybackSession] = {}
         self._state_sequence = count(time.time_ns() // 1000)
+        self._boot_id = uuid4().hex
         self.default_zone = config.default_zone
         self.global_max_volume = config.max_volume
 
@@ -600,46 +616,45 @@ class RoonBridge:
     def _on_roon_state(self, event, changed_ids) -> None:
         if event in ("zones_added", "zones_changed"):
             self._subscribe_queues()
-        now_ts = time.time()
-        if self.api and self.api.zones:
-            for zid in changed_ids or list(self.api.zones.keys()):
-                z = self.api.zones.get(zid)
-                if not z:
-                    continue
-                np = z.get("now_playing") or {}
-                tl = np.get("three_line") or {}
-                sig = f"{nfc(tl.get('line1'))}|{nfc(tl.get('line2'))}|{nfc(tl.get('line3'))}"
-                prev = self._live_seek.get(zid)
-                if event == "zones_seek_changed":
-                    if z.get("seek_position") is not None:
-                        new_pos = float(z["seek_position"])
-                        if prev and prev[0] == sig and prev[1] > 12.0 and new_pos < 5.0:
-                            self._restart_history_track(zid)
-                            lk = (nfc(tl.get("line1")), nfc(tl.get("line2")), nfc(tl.get("line3")))
-                            c_lyr = self.lyrics_cache.get(lk)
-                            if c_lyr and not c_lyr.get("lines") and not c_lyr.get("loading"):
-                                self.lyrics_cache.pop(lk, None)
-                        self._live_seek[zid] = (sig, new_pos, now_ts)
-                else:
-                    np_seek = (
-                        np.get("seek_position")
-                        if np.get("seek_position") is not None
-                        else z.get("seek_position")
-                    )
-                    if not prev or prev[0] != sig:
-                        self._live_seek[zid] = (sig, float(np.get("seek_position") or 0), now_ts)
-                    elif np_seek is not None and (
-                        abs(float(np_seek) - prev[1]) >= 2.0
-                        or (prev[1] > 12.0 and float(np_seek) < 5.0)
-                    ):
-                        new_pos = float(np_seek)
-                        if prev[1] > 12.0 and new_pos < 5.0:
-                            self._restart_history_track(zid)
-                        self._live_seek[zid] = (sig, new_pos, now_ts)
-                    elif z.get("state") != "playing" and z.get("seek_position") is not None:
-                        self._live_seek[zid] = (sig, float(z["seek_position"]), now_ts)
+        now_ts = time.monotonic()
+        with self.lock:
+            zones = (self.api.zones or {}) if self.api else {}
+            for zid in self._live_seek.keys() - zones.keys():
+                self._live_seek.pop(zid)
+            if event in ("zones_added", "zones_changed", "zones_seek_changed"):
+                for zid in changed_ids or list(zones):
+                    if zid in zones:
+                        self._update_seek_anchor(zid, zones[zid], event, now_ts)
         self._check_playback_hooks(from_callback=True)
         self._emit_state()
+
+    @staticmethod
+    def _seek_signature(zone: dict) -> str:
+        lines = (zone.get("now_playing") or {}).get("three_line") or {}
+        return "|".join(nfc(lines.get(key)) for key in ("line1", "line2", "line3"))
+
+    def _update_seek_anchor(self, zid: str, zone: dict, event: str, now: float) -> None:
+        signature = self._seek_signature(zone)
+        playing = zone.get("state") == "playing"
+        previous = self._live_seek.get(zid)
+        reported = zone.get("seek_position")
+        if event == "zones_seek_changed" and reported is not None:
+            position = float(reported)
+            if previous and previous[0] == signature and previous[1] > 12 and position < 5:
+                self._restart_history_track(zid)
+                lines = (zone.get("now_playing") or {}).get("three_line") or {}
+                key = tuple(nfc(lines.get(f"line{i}")) for i in range(1, 4))
+                cached = self.lyrics_cache.get(key)
+                if cached and not cached.get("lines") and not cached.get("loading"):
+                    self.lyrics_cache.pop(key, None)
+        elif previous is None or previous[0] != signature:
+            position = float((zone.get("now_playing") or {}).get("seek_position") or 0)
+        elif playing != previous[3]:
+            position = previous[1] + (max(0, now - previous[2]) if previous[3] else 0)
+        else:
+            # RoonApi merges patch events, so even the top-level seek can be stale here.
+            return
+        self._live_seek[zid] = (signature, position, now, playing)
 
     def _emit_state(self) -> None:
         if not self.broadcast_cb:
@@ -650,7 +665,9 @@ class RoonBridge:
             pass
 
     # --- Browse Cache ---
-    def _load_all_browse(self, hier: str, zid: Optional[str] = None) -> list[dict]:
+    def _load_all_browse(
+        self, hier: str, zid: Optional[str] = None, *, expected_count: int | None = None,
+    ) -> list[dict]:
         items: list[dict] = []
         offset = 0
         while True:
@@ -658,10 +675,14 @@ class RoonBridge:
             if zid:
                 opts["zone_or_output_id"] = zid
             r = self.api.browse_load(opts)
+            if expected_count is not None and (not isinstance(r, dict) or not isinstance(r.get("items"), list)):
+                raise ValueError("Roon browse page unavailable")
             batch = (r or {}).get("items", []) or []
             items.extend(batch)
-            total = (r or {}).get("list", {}).get("count", len(items))
+            total = (r or {}).get("list", {}).get("count", expected_count if expected_count is not None else len(items))
             offset += len(batch)
+            if expected_count is not None and (total != expected_count or (not batch and offset < total)):
+                raise ValueError("Roon browse result changed or was incomplete")
             if not batch or offset >= total:
                 break
         return items
@@ -794,6 +815,7 @@ class RoonBridge:
             if not self._transport_available():
                 return {
                     "state_seq": seq,
+                    "server_boot_id": self._boot_id,
                     "connected": False,
                     "message": self.error,
                     "core": None,
@@ -889,16 +911,16 @@ class RoonBridge:
                 if ls and ls[0] == sig:
                     live_pos = ls[1]
                     if st_str == "playing":
-                        elapsed = max(0.0, min(6.0, time.time() - ls[2]))
+                        elapsed = max(0.0, time.monotonic() - ls[2])
                         live_pos += elapsed
                 else:
                     raw_seek = (
                         z.get("seek_position")
-                        if z.get("seek_position") is not None
+                        if ls is None and z.get("seek_position") is not None
                         else (np.get("seek_position") or 0)
                     )
                     live_pos = float(raw_seek or 0)
-                    self._live_seek[zid] = (sig, live_pos, time.time())
+                    self._live_seek[zid] = (sig, live_pos, time.monotonic(), st_str == "playing")
                 if length_sec > 0:
                     live_pos = max(0.0, min(length_sec, live_pos))
 
@@ -941,6 +963,7 @@ class RoonBridge:
             return {
                 "connected": True,
                 "state_seq": seq,
+                "server_boot_id": self._boot_id,
                 "message": "",
                 "core": f"{self.host}:{self.port}" if self.host else None,
                 "server_time": time.time(),
@@ -980,7 +1003,18 @@ class RoonBridge:
     # --- Transport & Volume ---
     def control(self, zone_id: str, action: str) -> bool:
         zid = self.resolve_zone_id(zone_id)
-        return bool(zid and self.api and _confirmed(self.api.playback_control(zid, action)))
+        if not zid or not self.api:
+            return False
+        zone = self.api.zones.get(zid, {})
+        if (action in {"play", "playpause"} and zone.get("state") == "stopped"
+                and zone.get("is_play_allowed") is False and zone.get("is_previous_allowed") is True):
+            if not _confirmed(self.api.playback_control(zid, "previous")):
+                return False
+            time.sleep(0.18)
+            if self.api.zones.get(zid, {}).get("state") == "playing":
+                return True
+            action = "play"
+        return _confirmed(self.api.playback_control(zid, action))
 
     def playback(self, zone_id: str, control: str) -> bool:
         return self.control(zone_id, control)
@@ -1023,7 +1057,33 @@ class RoonBridge:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
             return False
-        return _confirmed(self.api.seek(zid, int(max(0, seconds)), method="absolute"))
+        api = self.api
+        target = int(max(0, seconds))
+        request = object()
+        with self.lock:
+            zone = api.zones.get(zid) or {}
+            signature = self._seek_signature(zone)
+            previous = self._live_seek.get(zid)
+            self._seek_requests[zid] = request
+        confirmed = False
+        try:
+            confirmed = _confirmed(api.seek(zid, target, method="absolute"))
+        finally:
+            with self.lock:
+                if self._seek_requests.get(zid) is request:
+                    self._seek_requests.pop(zid)
+                    zone = api.zones.get(zid) or {}
+                    if confirmed and self.api is api and signature == self._seek_signature(zone) and signature != "||":
+                        anchor = self._live_seek.get(zid)
+                        # Keep a Core tick that has already confirmed this seek.
+                        if anchor is previous or anchor is None or abs(anchor[1] - target) > 2:
+                            self._live_seek[zid] = (
+                                signature, float(target), time.monotonic(), zone.get("state") == "playing",
+                            )
+        if not confirmed:
+            return False
+        self._emit_state()
+        return True
 
     def set_shuffle(self, zone_id: str, enabled: bool) -> bool:
         zid = self.resolve_zone_id(zone_id)
@@ -1540,100 +1600,63 @@ class RoonBridge:
             self.composer_albums_cache[ck] = out
         return out
 
-    def get_playlists(self) -> list[dict]:
-        if not self.api or not self.connected or not hasattr(self.api, "browse_browse"):
-            return []
+    def _open_browse_list(self, hierarchy: str, item_key: str | None = None) -> list[dict]:
+        opts = {"hierarchy": hierarchy}
+        opts.update({"item_key": item_key} if item_key is not None else {"pop_all": True})
+        reply = self.api.browse_browse(opts)
+        if not isinstance(reply, dict) or "list" not in reply:
+            raise ValueError("Roon browse list unavailable")
+        return self._load_all_browse(hierarchy, expected_count=int(reply["list"]["count"]))
+
+    def get_playlists(self) -> list[dict] | None:
+        if not self.connected or not self._transport_available() or not hasattr(self.api, "browse_browse"):
+            return None
         with self._browse_lock:
             try:
-                self.api.browse_browse({"hierarchy": "playlists", "pop_all": True})
-                items = self._load_all_browse("playlists")
                 return [
-                    {
-                        "title": nfc(x.get("title")),
-                        "subtitle": nfc(x.get("subtitle")),
-                        "image_key": x.get("image_key") or "",
-                    }
-                    for x in items
+                    {"title": nfc(x["title"]), "subtitle": nfc(x.get("subtitle")), "image_key": x.get("image_key") or ""}
+                    for x in self._open_browse_list("playlists")
                     if x.get("title") and x.get("title") != "No Results"
                 ]
-            except Exception:
-                return []
+            except (AttributeError, KeyError, OSError, TypeError, ValueError, RuntimeError):
+                return None
 
-    def get_playlist_tracks(self, playlist_title: str, limit: int = 200) -> list[dict]:
-        if not self.api or not self.connected or not playlist_title or not hasattr(self.api, "browse_browse"):
-            return []
-        want = nfc(playlist_title).strip().lower()
+    def _get_collection_items(self, hierarchy: str, path: tuple[str, ...], limit: int | None) -> list[dict] | None:
+        if not self.connected or not self._transport_available() or not path[-1] or not hasattr(self.api, "browse_browse"):
+            return None
         with self._browse_lock:
             try:
-                self.api.browse_browse({"hierarchy": "playlists", "pop_all": True})
-                pls = self._load_all_browse("playlists")
-                hit = next(
-                    (x for x in pls if nfc(x.get("title")).strip().lower() == want), None
-                )
-                if not hit:
-                    return []
-                self.api.browse_browse({"hierarchy": "playlists", "item_key": hit["item_key"]})
-                items = self._load_all_browse("playlists")
+                items = self._open_browse_list(hierarchy)
+                for part in path:
+                    want = nfc(part).strip().casefold()
+                    hit = next((x for x in items if nfc(x.get("title")).strip().casefold() == want), None)
+                    if not hit:
+                        # A named playlist can disappear between the roster and this read.
+                        return None if hierarchy == "playlists" else []
+                    items = self._open_browse_list(hierarchy, hit["item_key"])
                 out = []
-                for x in items:
-                    t = nfc(x.get("title")).strip()
-                    if not t or t.lower().startswith("play ") or x.get("hint") in ("action", "action_list"):
+                for item in items:
+                    title = nfc(item.get("title")).strip()
+                    if not title or title == "No Results" or item.get("hint") == "action":
                         continue
-                    out.append(
-                        {
-                            "title": t,
-                            "artist": nfc(x.get("subtitle")).strip(),
-                            "image_key": x.get("image_key") or "",
-                        }
-                    )
-                    if len(out) >= limit:
-                        break
-                return out
-            except Exception:
-                return []
+                    if title.casefold() in {"play playlist", "play tag", "play all", "播放歌单", "播放标签", "播放全部"}:
+                        continue
+                    out.append({
+                        "title": title,
+                        "artist": nfc(item.get("subtitle")).strip(),
+                        "album": nfc(item.get("album")).strip(),
+                        "image_key": item.get("image_key") or "",
+                    })
+                return out[:limit] if limit is not None else out
+            except (AttributeError, KeyError, OSError, TypeError, ValueError, RuntimeError):
+                return None
 
-    def get_tag_items(self, tag_title: str, limit: int = 200) -> list[dict]:
-        if not self.api or not self.connected or not tag_title or not hasattr(self.api, "browse_browse"):
-            return []
-        want = nfc(tag_title).strip().lower()
-        with self._browse_lock:
-            try:
-                self.api.browse_browse({"hierarchy": "browse", "pop_all": True})
-                root = self._load_all_browse("browse")
-                lib = next((x for x in root if x.get("title") == "Library"), None)
-                if not lib:
-                    return []
-                self.api.browse_browse({"hierarchy": "browse", "item_key": lib["item_key"]})
-                lib_items = self._load_all_browse("browse")
-                tags_node = next((x for x in lib_items if x.get("title") == "Tags"), None)
-                if not tags_node:
-                    return []
-                self.api.browse_browse({"hierarchy": "browse", "item_key": tags_node["item_key"]})
-                tags = self._load_all_browse("browse")
-                hit = next(
-                    (x for x in tags if nfc(x.get("title")).strip().lower() == want), None
-                )
-                if not hit:
-                    return []
-                self.api.browse_browse({"hierarchy": "browse", "item_key": hit["item_key"]})
-                items = self._load_all_browse("browse")
-                out = []
-                for x in items:
-                    t = nfc(x.get("title")).strip()
-                    if not t or t.lower().startswith("play ") or x.get("hint") in ("action", "action_list"):
-                        continue
-                    out.append(
-                        {
-                            "title": t,
-                            "artist": nfc(x.get("subtitle")).strip(),
-                            "image_key": x.get("image_key") or "",
-                        }
-                    )
-                    if len(out) >= limit:
-                        break
-                return out
-            except Exception:
-                return []
+    def get_playlist_tracks(self, playlist_title: str, limit: int | None = 200) -> list[dict] | None:
+        """Return tracks, or None if the playlist could not be read in full."""
+        return self._get_collection_items("playlists", (playlist_title,), limit)
+
+    def get_tag_items(self, tag_title: str, limit: int | None = 200) -> list[dict] | None:
+        return self._get_collection_items("browse", ("Library", "Tags", tag_title), limit)
 
     def play_playlist(self, zone_id: str, playlist_title: str, action: str = "Play Now") -> tuple[bool, str]:
         zid = self.resolve_zone_id(zone_id)

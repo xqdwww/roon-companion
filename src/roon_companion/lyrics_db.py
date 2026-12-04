@@ -208,6 +208,7 @@ class CompanionDB:
         if parent_dir:
             os.makedirs(parent_dir, exist_ok=True)
         self._lock = threading.Lock()
+        self.favorites_rev = 0
         self.indexing = False
         self.indexed_count = 0
         self.settings_getter = None
@@ -419,12 +420,79 @@ class CompanionDB:
                 ).fetchone()
                 if row:
                     c.execute("DELETE FROM favorites WHERE fav_key IN (?, ?)", (fk, lfk))
+                    self._disown_roon_favorite(c, lfk)
+                    self.favorites_rev += 1
                     return False
                 c.execute(
                     "INSERT OR REPLACE INTO favorites(fav_key, title, artist, album, image_key, created_at) VALUES(?,?,?,?,?,?)",
                     (fk, title.strip(), artist.strip(), album.strip(), image_key or "", int(time.time())),
                 )
+                self.favorites_rev += 1
                 return True
+
+    @staticmethod
+    def _roon_favorite_snapshot(c) -> dict:
+        row = c.execute(
+            "SELECT value FROM settings WHERE key='roon_fav_playlist_snapshot'"
+        ).fetchone()
+        snapshot = json.loads(row["value"]) if row else {}
+        return snapshot if isinstance(snapshot, dict) else {}
+
+    @staticmethod
+    def _save_roon_favorite_snapshot(c, snapshot: dict) -> None:
+        c.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES('roon_fav_playlist_snapshot', ?)",
+            (json.dumps(snapshot, ensure_ascii=False),),
+        )
+
+    def _disown_roon_favorite(self, c, legacy_key: str) -> None:
+        snapshot = self._roon_favorite_snapshot(c)
+        if snapshot.get(legacy_key, {}).get("owned"):
+            snapshot[legacy_key]["owned"] = False
+            self._save_roon_favorite_snapshot(c, snapshot)
+
+    def _remove_favorite(self, c, title: str, artist: str, album: str = "", *, exact_legacy_only: bool = False) -> int:
+        key = self._legacy_fav_key(title, artist) if exact_legacy_only else self._fav_key(title, artist, album)
+        return c.execute("DELETE FROM favorites WHERE fav_key=?", (key,)).rowcount
+
+    def reconcile_roon_favorites(self, items: dict[str, dict], *, force: bool = False) -> tuple[int, int]:
+        """Commit a complete Roon snapshot together with its Companion changes."""
+        added = removed = 0
+        with self._lock, closing(self._conn()) as c:
+            with c:
+                previous = self._roon_favorite_snapshot(c)
+                snapshot = {}
+                for key, item in items.items():
+                    owned = previous.get(key, {}).get("owned", False)
+                    if force or key not in previous:
+                        title, artist, album = item["title"], item["artist"], item["album"]
+                        if not album:
+                            matches = c.execute(
+                                "SELECT DISTINCT album FROM tracks_index WHERE norm_title=? AND norm_artist=? AND album<>''",
+                                (norm_key(title), norm_key(artist)),
+                            ).fetchall()
+                            if len(matches) == 1:
+                                album = matches[0]["album"]
+                        # A release-specific local heart satisfies the import without granting Roon deletion rights.
+                        existing = c.execute(
+                            "SELECT 1 FROM favorites WHERE fav_key=? OR fav_key GLOB ? LIMIT 1", (key, key + "|*")
+                        ).fetchone()
+                        if existing is None:
+                            c.execute(
+                                "INSERT INTO favorites(fav_key, title, artist, album, image_key, created_at) VALUES(?,?,?,?,?,?)",
+                                (key, title, artist, album, item["image_key"], int(time.time())),
+                            )
+                            added += 1
+                            owned = True
+                    snapshot[key] = {**item, "owned": owned}
+                for key in previous.keys() - items.keys():
+                    old = previous[key]
+                    if old.get("owned"):
+                        removed += self._remove_favorite(c, old["title"], old["artist"], exact_legacy_only=True)
+                self._save_roon_favorite_snapshot(c, snapshot)
+            if added or removed:
+                self.favorites_rev += 1
+        return added, removed
 
     def list_favorites(self, limit: int | None = 200):
         with self._lock, closing(self._conn()) as c:
