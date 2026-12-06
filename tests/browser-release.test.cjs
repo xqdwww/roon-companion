@@ -232,3 +232,147 @@ test('a new favorites revision supersedes the playing track heart lookup', async
   await old;
   assert.equal(context._favTrackState, true);
 });
+
+function guideNode(tag) {
+  const attrs = new Map();
+  const classes = new Set();
+  const listeners = new Map();
+  const node = {
+    tag, hidden: false, children: [],
+    classList: {
+      toggle: (name, force) => force ? classes.add(name) : classes.delete(name),
+      contains: name => classes.has(name),
+    },
+    setAttribute: (name, value) => attrs.set(name, value),
+    getAttribute: name => attrs.get(name),
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    click: () => listeners.get('click')(),
+    appendChild: child => { node.children.push(child); child.parentNode = node; },
+  };
+  Object.defineProperty(node, 'textContent', {
+    get: () => node.value || node.children.map(child => child.textContent).join(' '),
+    set: value => { node.value = value; node.children.splice(0); },
+  });
+  return node;
+}
+
+test('Play lyrics and guide modes preserve vocal tools after inspecting a comparison', async () => {
+  const zone = {
+    zone_id: 'room', now_playing: {title: 'Vocal movement', artist: 'Singer', album: 'Evening', length: 181},
+    lyrics: {can_translate: true, lines: [{t: 5, text: 'Original lyrics'}]},
+  };
+  const lyricControls = [];
+  const elements = {lyrPill: guideNode('button'), lyrPillTxt: guideNode('span')};
+  for (const id of ['lyricsScroll', 'ipadLyricsScroll']) {
+    const panel = guideNode('div');
+    const lyrics = guideNode('div');
+    const guide = guideNode('div');
+    const toggle = guideNode('div');
+    const tools = guideNode('div');
+    const buttons = ['lyrics', 'guide'].map(mode => {
+      const button = guideNode('button');
+      button.setAttribute('data-guide-mode', mode);
+      toggle.appendChild(button);
+      return button;
+    });
+    ['translate', 'timing', 'correct'].forEach(name => {
+      const button = guideNode('button');
+      button.name = name;
+      tools.appendChild(button);
+      lyricControls.push(button);
+    });
+    panel.appendChild(tools);
+    panel.appendChild(lyrics);
+    panel.appendChild(guide);
+    panel.querySelector = selector => selector === '.guide-pane' ? guide : toggle;
+    toggle.querySelectorAll = () => buttons;
+    elements[id] = lyrics;
+    elements[id + 'Guide'] = guide;
+    elements[id + 'Toggle'] = toggle;
+  }
+  const calls = [];
+  const document = {
+    documentElement: {lang: 'en'},
+    head: guideNode('head'),
+    getElementById: id => elements[id],
+    createElement: guideNode,
+    querySelectorAll: sel => sel === '.lyr-translate' ? lyricControls.filter(btn => btn.name === 'translate') : [],
+  };
+  const context = {
+    document, window: {}, URL,
+    sessionStorage: {getItem: () => 'browser-auth'},
+    fetch: async (endpoint, options) => {
+      calls.push([endpoint, options.headers.Authorization]);
+      return {ok: true, json: async () => ({work: {title: 'Comparison recording'}})};
+    },
+    $: id => elements[id], getZone: () => zone, L: (_, en) => en,
+    state: {classical_guides_enabled: true, server_boot_id: 'server'},
+    api: async endpoint => {
+      calls.push([endpoint]);
+      return {matched: true, guide: {
+        work: {title: 'Current guide'},
+        sections: [{kind: 'recommendations', items: [{track_id: 'alternate', label: 'Alternate'}]}],
+      }};
+    },
+    guardLyricsCorrectionContext: () => {}, lyricsTrackSignature: np => np.title,
+    lyricsRevision: () => 0, _lyrLocalOverrides: {}, renderTimingControls: () => {},
+    translatingLyrics: new Set(), lastLyricKey: '', activeLyricIdx: -1, esc: x => x,
+    syncLyricsHighlight: () => {},
+  };
+  vm.runInNewContext(
+    read('active-guide.js') + '\n' + extract(index, 'let nowGuide =', "$('lyricsScroll').addEventListener"),
+    context,
+  );
+  context.renderLyricsContent(zone);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(calls[0][0], /now_guide.*length=181/);
+  context.setNowGuideMode('guide');
+  for (const id of ['lyricsScroll', 'ipadLyricsScroll']) {
+    assert.equal(elements[id].hidden, true);
+    assert.match(elements[id + 'Guide'].textContent, /Current guide/);
+    assert.equal(elements[id + 'Toggle'].hidden, false);
+  }
+  function descendants(el) { return [el, ...el.children.flatMap(descendants)]; }
+  descendants(elements.lyricsScrollGuide).find(el => el.textContent === 'Read guide' && el.tag === 'button').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements.lyricsScrollGuide.textContent, /Comparison recording/);
+  assert.deepEqual(calls[1], ['/api/music-library/active/alternate', 'Bearer browser-auth']);
+  context.setNowGuideMode('lyrics');
+  for (const id of ['lyricsScroll', 'ipadLyricsScroll']) {
+    assert.equal(elements[id].hidden, false);
+    assert.equal(elements[id].parentNode.classList.contains('showing-guide'), false);
+    assert.equal(elements[id + 'Guide'].hidden, true);
+    assert.match(elements[id].innerHTML, /Original lyrics/);
+  }
+  assert.equal(lyricControls.filter(btn => btn.name === 'translate' && !btn.hidden).length, 2);
+  context.setNowGuideMode('guide');
+  assert.match(elements.lyricsScrollGuide.textContent, /Current guide/);
+});
+
+test('Display hides the kicker on a cue and suppresses failed or repeated requests by recording length', async () => {
+  const kicker = {hidden: false};
+  const slot = {innerHTML: ''};
+  const calls = [];
+  const zoneTrack = {title: 'Movement', artist: 'Ensemble', album: 'Release', length: 100};
+  const context = {
+    instrumentalRequest: null,
+    $: id => ({instCueSlot: slot, instKicker: kicker}[id]),
+    esc: v => v.replace(/</g, '&lt;'),
+    authHeaders: () => ({Authorization: 'Bearer sample'}),
+    fetch: async (endpoint, options) => {
+      calls.push([endpoint, options.headers.Authorization]);
+      if (endpoint.endsWith('100')) return {ok: false, json: () => { throw new Error('failed GET'); }};
+      return {ok: true, json: async () => ({cue: 'Listen for <strings>', source_label: 'Guide'})};
+    },
+  };
+  assert.match(display, /id="instKicker"/);
+  vm.runInNewContext(extract(display, 'function instrumentalRevision(', "$('dLyrics').addEventListener"), context);
+  await context.fetchInstrumentalCue(zoneTrack, 'room');
+  await context.fetchInstrumentalCue(zoneTrack, 'room');
+  assert.equal(calls.length, 1);
+  assert.equal(kicker.hidden, false);
+  await context.fetchInstrumentalCue({...zoneTrack, length: 180}, 'room');
+  assert.deepEqual(calls[1], ['/api/display/instrumental_cue?title=Movement&artist=Ensemble&album=Release&length=180', 'Bearer sample']);
+  assert.equal(kicker.hidden, true);
+  assert.match(slot.innerHTML, /Listen for &lt;strings>/);
+});

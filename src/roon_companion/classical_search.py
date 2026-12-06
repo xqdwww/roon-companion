@@ -313,6 +313,157 @@ def _movement_score(target, title, context):
     return 110 if all(term in blob for term in extra) else 0
 
 
+_CATNO = re.compile(
+    r"(?<![a-z])(?P<p>BWV|HWV|RV|KV|K|Op|D)\.?\s*"
+    r"(?P<n>\d+[a-z]?)(?![a-z\d])",
+    re.I,
+)
+_ORD_MOVEMENT = re.compile(r"第\s*([一二三四五六七八九十百零〇两\d]+)\s*乐章", re.I)
+_MOVEMENT_WORD = re.compile(
+    r"\b(?P<ordinal>first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)"
+    r"\s+(?:movement|mvt|satz)\b",
+    re.I,
+)
+_MOVEMENT_NUMBER = re.compile(
+    r"\b(?P<number>\d{1,2})(?:st|nd|rd|th)?\s+(?:movement|mvt|satz)\b",
+    re.I,
+)
+_MOVEMENT_ROMAN = re.compile(
+    r"(?<![a-z])(?P<roman>iv|iii|ii|i|viii|vii|vi|v|ix|xii|xi|x)"
+    r"\s*(?=(?:[.)]|(?:movement|mvt|satz)\b|$))",
+    re.I,
+)
+_MOVEMENT_COLON_NUMBER = re.compile(r"[:：]\s*(?P<number>\d{1,2})\s*(?=[.)]|$)")
+_ROMAN_MOVEMENT = {
+    value: number
+    for number, value in enumerate(
+        ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
+    )
+    if value
+}
+_MOVEMENT_WORD_NUMBERS = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+}
+_QUERY_TOKEN = re.compile(r"[^\W_]+(?:['’‐‑-][^\W_]+)*", re.UNICODE)
+
+
+def _catalog_pair(match: re.Match) -> tuple[str, str]:
+    prefix = match.group("p").lower()
+    # Mozart's K. and KV. are two spellings of the same catalogue.
+    if prefix == "kv":
+        prefix = "k"
+    return prefix, match.group("n").lower()
+
+
+def _movement_numbers(text: str) -> set[int]:
+    """Return movement ordinals carried by a track title.
+
+    The catalogue mixes Chinese ``第2乐章``, Arabic ``2.`` and Roman ``II.``
+    labels.  Work numbers are deliberately excluded: only a movement marker
+    (or the conventional title separator before one) can contribute here.
+    """
+    normalized = _search_text(text).replace("樂章", "乐章")
+    numbers = {
+        parsed
+        for value in _ORD_MOVEMENT.findall(normalized)
+        if (parsed := _parse_zh_or_int(value)) is not None
+    }
+    for match in re.finditer(
+        r"(?:^|[:：\-]\s*)(?P<number>[ivxlcdm]+|\d{1,2})\s*[.)。：]",
+        normalized,
+        re.I,
+    ):
+        value = match.group("number")
+        if value.isdigit():
+            number = int(value)
+        else:
+            number = _ROMAN_MOVEMENT.get(value.upper())
+        if number:
+            numbers.add(number)
+    # Some Japanese/English exports omit the conventional full stop, e.g.
+    # ``作品125: 2 Molto vivace``.
+    for match in re.finditer(
+        r"[:：]\s*(?P<number>[ivxlcdm]+|\d{1,2})(?=\s|$)", normalized, re.I
+    ):
+        value = match.group("number")
+        number = int(value) if value.isdigit() else _ROMAN_MOVEMENT.get(value.upper())
+        if number:
+            numbers.add(number)
+    for match in re.finditer(
+        r"\b(?P<number>\d{1,2})(?:st|nd|rd|th)\s+movement\b", normalized, re.I
+    ):
+        numbers.add(int(match.group("number")))
+    return numbers
+
+
+def _movement_qualifier(text: str) -> tuple[re.Match | None, int | None]:
+    """Find an explicit movement qualifier in a user query."""
+    normalized = _search_text(text).replace("樂章", "乐章")
+    chinese = _ORD_MOVEMENT.search(normalized)
+    if chinese:
+        return chinese, _parse_zh_or_int(chinese.group(1))
+    word = _MOVEMENT_WORD.search(normalized)
+    if word:
+        return word, _MOVEMENT_WORD_NUMBERS[word.group("ordinal").lower()]
+    number = _MOVEMENT_NUMBER.search(normalized)
+    if number:
+        return number, int(number.group("number"))
+    roman = _MOVEMENT_ROMAN.search(normalized)
+    if roman:
+        return roman, _ROMAN_MOVEMENT.get(roman.group("roman").upper())
+    colon_number = _MOVEMENT_COLON_NUMBER.search(normalized)
+    if colon_number:
+        return colon_number, int(colon_number.group("number"))
+    return None, None
+
+
+def _qualified_intent(query):
+    text = _search_text(query).replace("樂章", "乐章")
+    catalog = {_catalog_pair(match) for match in _CATNO.finditer(text)}
+    match, movement = _movement_qualifier(text)
+    if not (catalog or movement) or _movement_request(query):
+        return None
+    if match:
+        text = text[:match.start()] + " " + text[match.end():]
+    base = _CATNO.sub(" ", text)
+    intent = parse_classical_query(base) or {}
+    remaining = base
+    fragments = list(intent.get("forms", [])) + list(intent.get("keywords", []))
+    if intent.get("composer"):
+        fragments.extend(sum(COMPOSER_ALIASES[intent["composer"]], ()))
+    for trigger, _ in SHORTHAND_MAP:
+        if _search_text(trigger) in base:
+            fragments.append(trigger)
+    for fragment in sorted(fragments, key=len, reverse=True):
+        remaining = remaining.replace(_search_text(fragment), " ")
+    if (number := intent.get("num")) is not None:
+        zh = _int_to_zh(number)
+        remaining = re.sub(r"(?<!\d)" + str(number) + r"(?!\d)", " ", remaining)
+        if zh:
+            remaining = remaining.replace("第" + zh, " ")
+    terms = [word for word in _QUERY_TOKEN.findall(remaining)
+             if word not in {"no", "nr", "n", "第", "号", "in", "minor", "major"}]
+    return {**intent, "specific": True, "qualified": True, "catalog": catalog,
+            "movement_number": movement, "terms": terms}
+
+
+def _meets_qualifiers(intent, title, work="", credits=""):
+    label = _search_text(title + " " + work)
+    numbers = {_catalog_pair(match) for match in _CATNO.finditer(label)}
+    return (intent["catalog"] <= numbers
+            and (not intent["movement_number"] or intent["movement_number"] in _movement_numbers(title))
+            and all(term in (label + " " + _search_text(credits)) for term in intent["terms"]))
+
+
 def parse_classical_query(q: str) -> dict | None:
     """Parse Chinese/English classical query into structured intent (composer, work number, form, keywords).
     Returns None if query has no classical signal."""
@@ -622,7 +773,7 @@ class ClassicalSearchIndex:
             if any(w in low_blob or w in raw_blob for w in ("symphony", "symphonie", "symphonien", "交响曲", "choral", "合唱")):
                 score += 18
 
-        return max(0, score)
+        return max(int(bool(intent.get("qualified"))), score)
 
     def _resolve_roon_album(self, title_orig: str, collection_id: str, rel_dirs: list[str], exact_alb: dict, norm_alb: dict, dir_to_alb: dict):
         if collection_id == "karajan_240":
@@ -655,7 +806,7 @@ class ClassicalSearchIndex:
         db=None,
         limit: int = 24,
     ) -> dict:
-        intent = parse_classical_query(query)
+        intent = _qualified_intent(query) or parse_classical_query(query)
         if not intent:
             return {"matched": False, "intent": None, "albums": [], "tracks": [], "composers": []}
 
@@ -669,6 +820,10 @@ class ClassicalSearchIndex:
             if intent.get("movement"):
                 sc = max((_movement_score(intent["movement"], title, w["work_raw"] + " " + w["ctx_raw"])
                           for title in w["track_titles_orig"]), default=0)
+            if intent.get("qualified"):
+                sc = max((self._score_blob(w["work_raw"], w["work_low"], intent, w["ctx_raw"], w["ctx_low"])
+                          for title in (*w["track_titles_orig"], *w["track_titles_zh"])
+                          if _meets_qualifiers(intent, title, w["work_raw"], w["ctx_raw"])), default=0)
             if sc <= 0:
                 continue
             roon_alb = self._resolve_roon_album(
@@ -707,6 +862,10 @@ class ClassicalSearchIndex:
                     for title in (t_orig, t_zh)
                 ):
                     continue
+                if intent.get("qualified") and not _meets_qualifiers(
+                    intent, f"{t_orig} {t_zh}", w["work_raw"], w["ctx_raw"],
+                ):
+                    continue
                 disp_title = t_orig
                 disp_artist = (
                     (f"卡拉扬 CD{w['disc_no']} · {t_zh or zh_work}")
@@ -728,6 +887,8 @@ class ClassicalSearchIndex:
         for a in albums_cache:
             t = a.get("title") or ""
             sub = a.get("subtitle") or ""
+            if intent.get("qualified") and not _meets_qualifiers(intent, t, credits=sub):
+                continue
             raw_b = f"{t} {sub}"
             sc = self._score_blob(raw_b, raw_b.lower(), intent)
             if sc <= 0:
@@ -757,6 +918,8 @@ class ClassicalSearchIndex:
                 sql_terms.extend(list(ens[:2]) + list(zhs[:1]))
             elif intent.get("keywords"):
                 sql_terms.extend(intent["keywords"][:3])
+            if not sql_terms and intent.get("qualified"):
+                sql_terms.extend(number for _, number in intent["catalog"])
             if sql_terms:
                 try:
                     con = db._conn()
@@ -776,8 +939,15 @@ class ClassicalSearchIndex:
                         tr_title = r["title"] or ""
                         tr_art = r["artist"] or ""
                         tr_alb = r["album"] or ""
-                        has_own_num = bool(re.search(r"\b(?:no\.?|nr\.?|n°)\s*\d+\b|第\s*[一二三四五六七八九十\d]+", tr_title, re.I))
-                        if intent.get("movement"):
+                        has_own_num = bool(re.search(r"\b(?:no\.?|nr\.?|n°)\s*\d+\b|第\s*[一二三四五六七八九十\d]+", _ORD_MOVEMENT.sub(" ", tr_title), re.I))
+                        if intent.get("qualified"):
+                            own_work = bool(has_own_num or _CATNO.search(tr_title)
+                                            or re.search(r"\b(?:concerto|sonata|symphony)\b|协奏曲|交响曲|奏鸣曲", tr_title, re.I))
+                            work = tr_title if own_work else tr_alb
+                            credits = " ".join((tr_art, tr_alb))
+                            sc = (self._score_blob(work, work.lower(), intent, credits, credits.lower())
+                                  if _meets_qualifiers(intent, tr_title, work, credits) else 0)
+                        elif intent.get("movement"):
                             sc = _movement_score(intent["movement"], tr_title, f"{tr_art} {tr_alb}")
                         elif has_own_num:
                             sc = self._score_blob(tr_title, tr_title.lower(), intent, f"{tr_art} {tr_alb}", f"{tr_art} {tr_alb}".lower())

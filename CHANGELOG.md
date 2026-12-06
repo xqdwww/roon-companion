@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 · 2026-12-06
+
+- Add optional classical listening guides from a local SQLite store. Read and compare recordings in Play, the album sheet, and Concert Hall. Use the active room to play a comparison when Roon can confirm the release and track.
+- Keep lyric translation, timing, and correction available when switching back from a guide. Show listening cues and larger text on the tablet display.
+- Honor catalogue numbers and movement qualifiers in classical search. Preserve Roon track variants in the album sheet and refresh stale lyrics after edits or library indexing.
+
 ## 1.2.0 · 2026-12-04
 
 - Import changes from Roon Favorites playlists and tags. Export Companion hearts as recoverable M3U8 files in configured library partitions. A failed Roon read preserves existing hearts, and Roon removals preserve release-specific Companion hearts.

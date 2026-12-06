@@ -14,6 +14,7 @@
   "hall_enabled": false,
   "hall_catalogue": null,
   "hall_guides": null,
+  "classical_guides_store": null,
   "hall_work_notes": null,
   "ai_provider": "none",
   "ai_base_url": "",

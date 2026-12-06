@@ -29,11 +29,13 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 from .ai_client import call_ai
-from .bridge import _release_identity, _release_key
+from .bridge import BrowseAmbiguity, _release_identity, _release_key
+from .classical_guides import ClassicalGuideStore
 from .config import Config
 from .daily_album import GENRE_ZH
 from .file_transactions import atomic_json
-from .lyrics_db import norm_key
+from .lyrics_db import norm_key, strip_track_prefix
+from .recording import match_display_track
 from .smart_radio import _norm
 
 LOSSLESS_EXTS = {".flac", ".dsf", ".dff", ".wav", ".aiff", ".alac"}
@@ -154,6 +156,7 @@ class CompanionFeaturesEngine:
         settings_mgr: Any = None,
     ) -> None:
         self.cfg = cfg
+        self.classical_guides = ClassicalGuideStore(cfg.classical_guides_store, cfg.music_root)
         self.db = db
         self.bridge = bridge
         self.smart_radio = smart_radio
@@ -162,7 +165,7 @@ class CompanionFeaturesEngine:
         self.settings_mgr = settings_mgr
         self._lock = threading.Lock()
         self._booklet_tokens: dict[str, str] = {}
-        self._cue_cache: dict[str, dict[str, Any]] = {}
+        self._cue_cache: dict[tuple, dict[str, Any]] = {}
         self._weekly_path = cfg.state_dir / "weekly_clues.json"
         self._trail_path = cfg.state_dir / "trail_cache.json"
         self._brief_path = cfg.state_dir / "ai_brief_cache.json"
@@ -309,60 +312,200 @@ class CompanionFeaturesEngine:
         self._guides_loaded_at = now
         return guides, work_notes
 
-    def _find_local_track_row(
-        self, title: str, artist: str = "", album: str = ""
-    ) -> dict[str, Any] | None:
-        nt = norm_key(title)
-        na = norm_key(artist)
-        nal = norm_key(album)
-        if not nt and not nal:
+    def _rank_track_rows(self, rows, title, artist, album, length, strict_classical):
+        nt, na, nal = norm_key(strip_track_prefix(title)), norm_key(artist), norm_key(album)
+        scored = []
+        for row in rows:
+            rn_t = norm_key(strip_track_prefix(row["title"]))
+            rn_a, rn_al = norm_key(row["artist"]), norm_key(row["album"])
+            if nt and not (rn_t and (nt in rn_t or rn_t in nt)):
+                continue
+            if strict_classical and nal and not (rn_al and (nal in rn_al or rn_al in nal)):
+                continue
+            if not strict_classical and (not row["path"] or not os.path.isfile(row["path"])):
+                continue
+            score = (30 if nt == rn_t else 14) if nt else 0
+            if nal and rn_al:
+                score += 28 if nal == rn_al else 14 if nal in rn_al or rn_al in nal else 0
+            if na and rn_a:
+                score += 30 if na == rn_a else 16 if na in rn_a or rn_a in na else 0
+            duration = row["duration_sec"] or 0
+            # A guide store can have a more precise duration than the local media index.
+            if length > 0 and duration > 0:
+                diff = abs(length - duration)
+                score += 26 if diff <= 3 else 12 if diff <= 8 else -8 if diff >= 25 else 0
+            scored.append((score, row))
+        if not scored:
             return None
-        with self.db._lock, closing(self.db._conn()) as c:
+        scored.sort(key=lambda entry: entry[0], reverse=True)
+        tied = [row for score, row in scored if score >= scored[0][0] - 6]
+        if len(tied) > 1 and self.classical_guides.get_store_mtime_ns():
+            candidates = self.classical_guides.bind_local_tracks(tied)
+            winner, unique = self.classical_guides.disambiguate_candidate_nas_ids(
+                [row["id"] for row in tied], artist=artist, title=title, album=album,
+                length=length, guide_ids=candidates,
+            )
+            if unique:
+                return next(row for row in tied if row["id"] == winner)
+        return None if strict_classical and len(tied) > 1 else scored[0][1]
+
+    def _find_nas_track_row(
+        self, title: str, artist: str = "", album: str = "", length: float = 0.0,
+        strict_classical: bool = False,
+    ) -> dict[str, Any] | None:
+        nt, nal = norm_key(strip_track_prefix(title)), norm_key(album)
+        if (title and not nt) or not (nt or nal):
+            return None
+        fields = "id, title, artist, album, genre, path, duration_sec"
+        with self.db._lock, closing(self.db._conn()) as con:
             rows = []
             if nt:
-                rows = c.execute(
-                    "SELECT title, artist, album, genre, path FROM tracks_index "
-                    "WHERE norm_title=? LIMIT 50",
-                    (nt,),
+                rows = con.execute(
+                    f"SELECT {fields} FROM tracks_index WHERE norm_title=? LIMIT 401", (nt,),
                 ).fetchall()
                 if not rows and len(nt) >= 3:
-                    rows = c.execute(
-                        "SELECT title, artist, album, genre, path FROM tracks_index "
-                        "WHERE norm_title LIKE ? LIMIT 50",
+                    rows = con.execute(
+                        f"SELECT {fields} FROM tracks_index WHERE norm_title LIKE ? LIMIT 401",
                         (f"%{nt}%",),
                     ).fetchall()
             if not rows and nal:
-                rows = c.execute(
-                    "SELECT title, artist, album, genre, path FROM tracks_index "
-                    "WHERE norm_album=? LIMIT 40",
-                    (nal,),
+                rows = con.execute(
+                    f"SELECT {fields} FROM tracks_index WHERE norm_album=? LIMIT 401", (nal,),
                 ).fetchall()
-        best = None
-        best_sc = -1
-        for r in rows:
-            p = r["path"] or ""
-            if not p or not os.path.isfile(p):
-                continue
-            sc = 0
-            rn_t = norm_key(r["title"] or "")
-            rn_a = norm_key(r["artist"] or "")
-            rn_al = norm_key(r["album"] or "")
-            if nt and rn_t == nt:
-                sc += 30
-            elif nt and (nt in rn_t or rn_t in nt):
-                sc += 14
-            if nal and rn_al == nal:
-                sc += 28
-            elif nal and (nal in rn_al or rn_al in nal):
-                sc += 14
-            if na and rn_a and (na == rn_a or na in rn_a or rn_a in na):
-                sc += 20
-            if os.path.splitext(p)[1].lower() in LOSSLESS_EXTS:
-                sc += 3
-            if sc > best_sc:
-                best_sc = sc
-                best = dict(r)
-        return best
+        if strict_classical and (not nt or len(rows) > 400):
+            return None
+        return self._rank_track_rows([dict(row) for row in rows], title, artist, album, length, strict_classical)
+
+    def resolve_now_classical_guide(self, title="", artist="", album="", length=0.0) -> dict:
+        if not title or not self.classical_guides.get_store_mtime_ns():
+            return {"matched": False}
+        row = self._find_nas_track_row(title, artist, album, length, strict_classical=True)
+        if row:
+            gid = self.classical_guides.resolve_local_guide_id(row["id"], row["path"])
+            if guide := self.classical_guides.load_active_guide_payload(gid):
+                return {"matched": True, "guide_id": gid, "guide": guide}
+        return {"matched": False}
+
+    def resolve_album_classical_guides(self, album="", artist="", visible_tracks=None) -> dict:
+        empty = {"matched": False, "row_guides": {}, "summary": {}}
+        nal = norm_key(album)
+        if not nal or visible_tracks == [] or not self.classical_guides.get_store_mtime_ns():
+            return empty
+        with self.db._lock, closing(self.db._conn()) as con:
+            rows = [dict(row) for row in con.execute(
+                "SELECT id, title, artist, album, path, duration_sec FROM tracks_index "
+                "WHERE norm_album=? LIMIT 3001", (nal,),
+            )]
+        if not rows or len(rows) > 3000:
+            return empty
+        if visible_tracks is None:
+            na = norm_key(artist)
+            chosen = {i: row for i, row in enumerate(rows)
+                      if not na or (credit := norm_key(row["artist"])) and (na in credit or credit in na)}
+        else:
+            by_title = defaultdict(list)
+            for row in rows:
+                by_title[norm_key(strip_track_prefix(row["title"]))].append(row)
+            chosen = {}
+            seen = set()
+            for track in visible_tracks:
+                idx = track["idx"]
+                if idx in seen:
+                    chosen.pop(idx, None)
+                    continue
+                seen.add(idx)
+                title = track.get("title") or track.get("clean_title") or ""
+                candidates = by_title.get(norm_key(strip_track_prefix(title)), [])
+                if not candidates:
+                    continue
+                credit = " ".join(filter(None, (track.get("subtitle"), artist)))
+                duration = track.get("length") or track.get("duration_sec") or 0
+                if not duration:
+                    raw = (track.get("duration_text") or "").split(":")
+                    if len(raw) in (2, 3) and all(part.isascii() and part.isdecimal() for part in raw):
+                        duration = sum(int(part) * 60**i for i, part in enumerate(reversed(raw)))
+                row = self._rank_track_rows(candidates, title, credit, album, duration, True)
+                if row:
+                    chosen[idx] = row
+        bound = self.classical_guides.bind_local_tracks(chosen.values())
+        summaries = self.classical_guides.lookup_album_guides(bound.values())
+        matched = {str(idx): summaries[bound[row["id"]]] for idx, row in sorted(chosen.items())
+                   if bound.get(row["id"]) in summaries}
+        if not matched:
+            return empty
+        lead_idx = max(matched, key=lambda idx: (matched[idx]["has_review"], matched[idx]["has_work_evidence"]))
+        return {"matched": True, "row_guides": matched if visible_tracks is not None else {}, "summary": {
+            "matched_tracks": len(matched),
+            "reviewed_tracks": sum(row["has_review"] for row in matched.values()),
+            "evidence_tracks": sum(row["has_work_evidence"] for row in matched.values()),
+            "lead_idx": int(lead_idx) if visible_tracks is not None else -1,
+            "lead_guide_id": matched[lead_idx]["guide_id"],
+        }}
+
+    def play_classical_guide_track(self, guide_id, zone_id=None, action="Play Now") -> dict:
+        failure = {"ok": False, "message": "未能确认 Roon 中的唯一版本和曲目"}
+        store = self.classical_guides
+        meta = store.lookup_playable_meta(guide_id)
+        if not meta or not getattr(self.bridge, "supports_release_versions", False):
+            return failure
+        relative = meta["relative_path"]
+        path = str(self.cfg.music_root.absolute() / relative) if self.cfg.music_root and relative else ""
+        with self.db._lock, closing(self.db._conn()) as con:
+            rows = con.execute(
+                "SELECT id, title, artist, album, path FROM tracks_index WHERE id=? OR path=? LIMIT 3",
+                (meta["nas_id"], path or None),
+            ).fetchall()
+        candidates = [row for row in rows if store.resolve_local_guide_id(row["id"], row["path"]) == meta["guide_id"]]
+        if len(candidates) != 1:
+            return failure
+        row = candidates[0]
+        album, artist, title = row["album"], row["artist"], row["title"]
+        if not album or not title:
+            return failure
+        release = self.bridge.hall_release(album, artist, zone_id)
+        if not release or not release.get("release_key"):
+            return failure
+        identity = {"artist": release["subtitle"], "image_key": release["image_key"],
+                    "release_key": release["release_key"]}
+        try:
+            tracks = self.bridge.get_release_tracks(zone_id, release["title"], **identity)
+            number = meta["track"] or 0
+            disc = meta["disc"] or 0
+            label = strip_track_prefix(title)
+            if number:
+                prefix = f"{disc}-{number} " if disc else f"{number}. "
+                label = prefix + label
+            track = match_display_track(label, tracks)
+            if not track or not track.get("track_variant"):
+                return failure
+            ok, message = self.bridge.play_track_in_album(
+                zone_id, release["title"], track["play_track"], action,
+                track_variant=track["track_variant"], require_unique_release=True, **identity,
+            )
+        except BrowseAmbiguity:
+            return failure
+        return {"ok": bool(ok), "message": str(message), "guide_id": meta["guide_id"]}
+
+    def _grounded_cue(self, title, artist, album, length):
+        mtime = self.classical_guides.get_store_mtime_ns()
+        if not title or not mtime:
+            return None
+        key = ("guide", title, artist, album, length, mtime)
+        if cached := self._cue_cache.get(key):
+            return cached
+        row = self._find_nas_track_row(title, artist, album, length, strict_classical=True)
+        if not row:
+            return None
+        gid = self.classical_guides.resolve_local_guide_id(row["id"], row["path"])
+        if gid and (cue := self.classical_guides.lookup_cue_for_nas_id(row["id"], guide_id=gid)):
+            self._remember_cue(key, cue)
+            return cue
+        return None
+
+    def _remember_cue(self, key, cue):
+        if len(self._cue_cache) >= 200:
+            self._cue_cache.clear()
+        self._cue_cache[key] = cue
 
     def _probe_track_file(self, fp: str) -> dict[str, Any]:
         ext = os.path.splitext(fp)[1].lower()
@@ -558,9 +701,13 @@ class CompanionFeaturesEngine:
         return found
 
     def get_track_specs(
-        self, title: str, artist: str = "", album: str = "", zone_name: str = ""
+        self, title: str, artist: str = "", album: str = "", zone_name: str = "", length: float = 0.0,
     ) -> dict[str, Any]:
-        row = self._find_local_track_row(title, artist, album)
+        grounded = self._grounded_cue(title, artist, album, length)
+        return self._track_specs(title, artist, album, zone_name, length, grounded)
+
+    def _track_specs(self, title, artist, album, zone_name, length, grounded):
+        row = self._find_nas_track_row(title, artist, album, length)
         prof = self.smart_radio._find_profile(album, artist) if (self.smart_radio and album) else {}
         specs = None
         booklets: list[dict[str, Any]] = []
@@ -604,7 +751,8 @@ class CompanionFeaturesEngine:
             "file_specs": specs,
             "output_info": output_info,
             "booklets": booklets,
-            "guide_note": None,
+            "guide_note": {"text": grounded["cue"], "source_label": grounded["source_label"]} if grounded else None,
+            "active_guide_id": grounded["guide_id"] if grounded else "",
         }
 
     @staticmethod
@@ -1030,14 +1178,18 @@ class CompanionFeaturesEngine:
         self._save_json(self._trail_path, self._trail_cache)
         return res
 
-    def get_instrumental_cue(self, title: str, artist: str = "", album: str = "") -> dict[str, Any]:
-        key = f"{norm_key(title)}|{norm_key(artist)}|{norm_key(album)}"
+    def get_instrumental_cue(
+        self, title: str, artist: str = "", album: str = "", length: float = 0.0,
+    ) -> dict[str, Any]:
+        key = ("display", title, artist, album, length, self.classical_guides.get_store_mtime_ns())
         if not norm_key(title):
             return {"ok": True, "cue": "", "source_label": ""}
-        if key in self._cue_cache:
-            return self._cue_cache[key]
+        if grounded := self._grounded_cue(title, artist, album, length):
+            return {"ok": True, "ai_source": "local", **grounded}
+        if cached := self._cue_cache.get(key):
+            return cached
 
-        specs = self.get_track_specs(title, artist, album)
+        specs = self._track_specs(title, artist, album, "", length, None)
         fs = specs.get("file_specs") or {}
         cue = ""
         source_label = ""
@@ -1065,9 +1217,8 @@ class CompanionFeaturesEngine:
             "has_booklet": bool(specs.get("booklets")),
             "ai_source": "local",
         }
-        if len(self._cue_cache) > 200:
-            self._cue_cache.clear()
-        self._cue_cache[key] = res
+        if cue:
+            self._remember_cue(key, res)
         return res
 
     def get_weekly_three_clues(self, force: bool = False) -> dict[str, Any]:

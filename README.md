@@ -31,7 +31,7 @@ Roon Companion runs on your computer and connects to your Roon Server. Use the �
 
 Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
 
-[Download v1.2.0](https://github.com/xqdwww/roon-companion/archive/refs/tags/v1.2.0.zip) · [Release notes](CHANGELOG.md#120--2026-12-04)
+[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.3.0 changelog](CHANGELOG.md#130--2026-12-06)
 
 ---
 
@@ -40,7 +40,7 @@ Screenshots use a fictional library, original artwork and lyrics, and sample roo
 Requires **Python 3.11+**.
 
 ```bash
-git clone --branch v1.2.0 https://github.com/xqdwww/roon-companion.git
+git clone https://github.com/xqdwww/roon-companion.git
 cd roon-companion
 python3 -m venv .venv
 . .venv/bin/activate
@@ -122,6 +122,7 @@ Environment variables override values in `config.json` (selected via `ROON_CONFI
 | `settings_readonly` | `ROON_SETTINGS_READONLY` | `false` | Lock all server-side Web UI settings changes to read-only |
 | `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | Explicitly allow editing AI / sensitive catalog endpoints under unauthenticated LAN mode |
 | `hall_enabled`, `hall_catalogue` | `CONCERT_HALL_ENABLED`, `CONCERT_CATALOGUE` | `false`, `null` | Mount optional Concert Hall at `/hall-app/` with your local `catalogue.json` |
+| `classical_guides_store` | `CLASSICAL_GUIDES_STORE` | `null` | Path to a user-supplied SQLite listening-guide store |
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | Default online catalog adapter (`apple_music`/`netease`/`deezer`/`spotify`/`tidal`/`qobuz`/`qq_music`/`custom`), storefront country, and open mode (`web`/`app_uri`) |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional custom JSON list of online radio stations |
@@ -134,6 +135,12 @@ Environment variables override values in `config.json` (selected via `ROON_CONFI
 - Under unauthenticated LAN mode (`ROON_ALLOW_LAN_NO_AUTH=true` without `ROON_ACCESS_TOKEN`), editing AI endpoints or sensitive music credentials via Web UI is locked (`403`) unless you explicitly enable `ROON_ALLOW_LAN_SETTINGS_WRITE=true`.
 
 ---
+
+## Optional Classical Listening Guides
+
+Set `CLASSICAL_GUIDES_STORE` or `classical_guides_store` to the path of your own SQLite guide store. With an indexed `music_root`, matched recordings show guides in Play and the album sheet, and instrumental cues appear on the tablet display. The same guides appear in Concert Hall when enabled. Comparison playback requires an identifiable local track and a unique matching release in Roon.
+
+Companion opens the store read-only and ships without guide content. The store uses `tracks(id, album_id, disc, track, details, base)` and `aliases(key, id)`, with optional `comparisons(id, payload)`, `file_manifest(relative_path, track_id)`, and `track_keys(id, nas_id, release_track_id, path, local_relative_path)`. Store guide text in `base` as a JSON object with `track`, `work`, and `sections`; put recording duration in the `details` JSON object and comparison entries in the `payload` JSON array. Use `path:` aliases or manifest paths relative to `music_root` for portable matching, preserving filename case in the manifest. The feature stays inactive when the path is unset or the file is missing.
 
 ## Optional Concert Hall & Artwork Audit
 

@@ -744,6 +744,8 @@ class CompanionDB:
                 "subtitle": sub,
                 "artist": track_artist,
                 "duration_sec": dur_sec,
+                "guide_duration_sec": t.get("duration_sec") or 0,
+                "track_variant": t.get("track_variant") or "",
                 "duration_text": fmt_track_duration(dur_sec),
                 "favorited": is_fav,
             })

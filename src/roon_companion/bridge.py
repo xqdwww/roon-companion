@@ -191,10 +191,14 @@ def select_browse_item(items, title, *, artist="", image_key="", track=False, pa
     def name(item):
         return nfc(item.get("title")).strip().casefold()
 
+    if track:
+        items = [item for item in items if item.get("hint") != "action" and name(item) != "play album"]
     matches = [item for item in items if name(item) == query]
+    if not matches and track and re.fullmatch(r"\d+-\d+", query):
+        matches = [item for item in items if name(item).startswith(query + " ")]
     if not matches and track:
         hit = match_display_track(title, items)
-        return hit
+        matches = [hit] if hit else []
     if not matches and partial:
         matches = [item for item in items if query in name(item)]
     if artist:
@@ -880,13 +884,13 @@ class RoonBridge:
                         for k in [
                             k
                             for k, v in self.lyrics_cache.items()
-                            if not v.get("lines") and not v.get("loading")
+                            if self._lyrics_can_refresh(v)
                         ]:
                             self.lyrics_cache.pop(k, None)
                     lk = (title, artist, album)
                     cached = self.lyrics_cache.get(lk)
-                    if cached and not cached.get("lines") and not cached.get("loading"):
-                        ttl = 2 if self.db.indexing else 8
+                    if cached and self._lyrics_can_refresh(cached):
+                        ttl = (30 if self.db.indexing else 300) if cached.get("lines") else (2 if self.db.indexing else 8)
                         if time.time() - cached.get("_ts", 0) > ttl:
                             self.lyrics_cache.pop(lk, None)
                             cached = None
@@ -992,13 +996,34 @@ class RoonBridge:
             self.lyrics_cache[lk] = res
         self._emit_state()
 
-    def publish_lyrics(self, track, doc):
+    @staticmethod
+    def _lyrics_can_refresh(doc):
+        return not doc.get("loading") and not doc.get("selection_revision") and (
+            not doc.get("lines") or "lrclib" in str(doc.get("source") or "").lower()
+        )
+
+    def clear_lyrics_cache(self):
+        with self.lock:
+            self.lyrics_cache.clear()
+        self._emit_state()
+
+    def publish_lyrics(self, track, doc, *, fill_only=False):
+        changed = False
         with self.lock:
             key = self.db._lyrics_cache_key(*track)
-            for cached in list(self.lyrics_cache):
-                if self.db._lyrics_cache_key(*cached) == key:
-                    self.lyrics_cache[cached] = {**doc, "_ts": time.time(), "loading": False}
-        self._emit_state()
+            for cached, current in self.lyrics_cache.items():
+                if self.db._lyrics_cache_key(*cached) != key:
+                    continue
+                old_revision = current.get("selection_revision") or 0
+                revision = doc.get("selection_revision") or 0
+                if revision < old_revision:
+                    continue
+                if fill_only and revision == old_revision and not self._lyrics_can_refresh(current) and not current.get("loading"):
+                    continue
+                self.lyrics_cache[cached] = {**doc, "_ts": time.time(), "loading": False}
+                changed = True
+        if changed:
+            self._emit_state()
 
     # --- Transport & Volume ---
     def control(self, zone_id: str, action: str) -> bool:
@@ -1195,7 +1220,7 @@ class RoonBridge:
     def _browse_navigate_and_act(
         self, zid: str, path: list[str], action: str = "Play Now", hierarchy: str = "browse",
         artist: str = "", image_key: str = "", release_key: str = "", *,
-        track_variant: str = "", validate_only: bool = False,
+        track_variant: str = "", validate_only: bool = False, require_unique_release: bool = False,
     ) -> tuple[bool, str]:
         with self._browse_lock:
             self.api.browse_browse({"hierarchy": hierarchy, "pop_all": True, "zone_or_output_id": zid})
@@ -1204,6 +1229,9 @@ class RoonBridge:
                 album = hierarchy == "albums" and idx == 0
                 try:
                     if album:
+                        if require_unique_release:
+                            # Recheck the unqualified release during the live action browse.
+                            _select_release_item(items, el, artist=artist)
                         hit = _select_release_item(
                             items,
                             el,
@@ -1384,11 +1412,12 @@ class RoonBridge:
                     "title": nfc(x.get("title")),
                     "subtitle": nfc(x.get("subtitle")),
                     "play_track": nfc(x.get("title")),
+                    "duration_sec": x.get("duration_sec") or x.get("length") or x.get("duration") or 0,
                     "track_variant": _track_variant(x),
                     "album_artist": album_artist,
                 }
                 for x in items
-                if nfc(x.get("title")) and nfc(x.get("title")) != "Play Album"
+                if nfc(x.get("title")) and nfc(x.get("title")) != "Play Album" and x.get("hint") != "action"
             ]
             if out:
                 self._last_album_tracks = (self.api, self.albums_cache, identity, time.monotonic() + 15, out)
@@ -1396,7 +1425,8 @@ class RoonBridge:
 
     def play_track_in_album(
         self, zone_id: str, album_title: str, track_title: str, action: str = "Play Now",
-        *, artist: str = "", image_key: str = "", release_key: str = "", track_variant: str = ""
+        *, artist: str = "", image_key: str = "", release_key: str = "", track_variant: str = "",
+        require_unique_release: bool = False,
     ) -> tuple[bool, str]:
         zid = self.resolve_zone_id(zone_id)
         if not zid or not self.api:
@@ -1410,6 +1440,7 @@ class RoonBridge:
             image_key=image_key,
             release_key=release_key,
             track_variant=track_variant,
+            require_unique_release=require_unique_release,
         )
 
     def play_work_tracks(

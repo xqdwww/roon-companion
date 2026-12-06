@@ -36,6 +36,7 @@ class Config:
     music_country: str = "US"
     music_open_mode: str = "web"
     live_radio_config: Path | None = None
+    classical_guides_store: Path | None = None
 
     def validate(self) -> None:
         if not 1 <= self.port <= 65535 or not 1 <= self.roon_port <= 65535:
@@ -136,6 +137,7 @@ def load_config(path: Path | None = None) -> Config:
         music_country=str(pick("ROON_MUSIC_COUNTRY", "music_country", "US")).strip().upper() or "US",
         music_open_mode=str(pick("ROON_MUSIC_OPEN_MODE", "music_open_mode", "web")).strip().lower() or "web",
         live_radio_config=optional_path(pick("ROON_LIVE_RADIO_CONFIG", "live_radio_config", None)),
+        classical_guides_store=optional_path(pick("CLASSICAL_GUIDES_STORE", "classical_guides_store", None)),
     )
     cfg.validate()
     return cfg

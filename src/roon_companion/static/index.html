@@ -323,6 +323,17 @@ input[type="search"]::-webkit-search-decoration {
   font-family:inherit; cursor:pointer; padding:3px 2px; margin-left:auto; margin-right:auto; max-width:100%; }
 .np-link:hover { text-decoration:underline; }
 .np-artist .np-link { font-size:inherit; font-weight:inherit; color:inherit; }
+.guide-switch { flex: 0 0 auto; text-align: center; padding: 5px 4px; }
+.guide-switch button + button { margin-left: 5px; }
+.guide-switch button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.guide-pane.lyrics-scroll, .guide-pane.ipad-lyrics-scroll { text-align: start; padding: 12px 14px 28px; mask-image: none; -webkit-mask-image: none; }
+.guide-pane button[data-guide-back] { margin-bottom: 10px; }
+.showing-guide > .lyr-panel-tools, .showing-guide > .lyr-timing-bar,
+.guide-pane[hidden], .guide-switch[hidden], #lyricsScroll[hidden], #ipadLyricsScroll[hidden],
+#shGuideBar[hidden], #shGuideView[hidden] { display: none; }
+#shGuideBar { margin-top: 10px; text-align: start; }
+#shGuideView > button { margin-bottom: 8px; min-height: 44px; }
+.tr-guide-button { color: var(--gold); flex: 0 0 auto; margin-left: 4px; min-height: 36px; }
 .lyr-translate[hidden], .lyr-timing[hidden], .lyr-timing-bar[hidden] { display:none; }
 .lyr-timing-bar { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; margin:5px 12px; }
 .lyr-timing-bar > * { margin:2px 3px; }
@@ -2358,6 +2369,10 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
 
           <div id="lyricsPanel" class="lyrics-panel">
+            <div class="guide-switch" hidden>
+              <button type="button" class="btn sm" data-guide-mode="lyrics" onclick="setNowGuideMode('lyrics')">歌词</button>
+              <button type="button" class="btn sm" data-guide-mode="guide" onclick="setNowGuideMode('guide')">导聆</button>
+            </div>
             <div class="lyr-panel-tools">
               <button type="button" class="btn sm icon-only-btn lyr-correct-btn" onclick="openLyricsCorrectionSheet(this)" title="查找或更正歌词" aria-label="查找或更正歌词"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-search"/></svg></button>
               <button type="button" class="btn sm icon-only-btn lyr-translate" hidden onclick="translatePlayingLyrics()" title="将歌词翻译为中文" aria-label="将歌词翻译为中文"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-translate"/></svg></button>
@@ -2365,6 +2380,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             </div>
             <div class="lyr-timing-bar" hidden></div>
             <div id="lyricsScroll" class="lyrics-scroll"></div>
+            <div class="lyrics-scroll guide-pane" hidden></div>
             <button class="lyr-toggle-pill" onclick="toggleLyrics(false)">封面</button>
           </div>
         </div>
@@ -2464,6 +2480,10 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
         <div class="play-right-stage">
           <!-- Always-Visible Synced Lyrics on iPad Landscape -->
           <div class="ipad-lyrics-card">
+            <div class="guide-switch" hidden>
+              <button type="button" class="btn sm" data-guide-mode="lyrics" onclick="setNowGuideMode('lyrics')">歌词</button>
+              <button type="button" class="btn sm" data-guide-mode="guide" onclick="setNowGuideMode('guide')">导聆</button>
+            </div>
             <div class="lyr-panel-tools">
               <button type="button" class="btn sm icon-only-btn lyr-correct-btn" onclick="openLyricsCorrectionSheet(this)" title="查找或更正歌词" aria-label="查找或更正歌词"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-search"/></svg></button>
               <button type="button" class="btn sm icon-only-btn lyr-translate" hidden onclick="translatePlayingLyrics()" title="将歌词翻译为中文" aria-label="将歌词翻译为中文"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-translate"/></svg></button>
@@ -2473,6 +2493,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             <div id="ipadLyricsScroll" class="ipad-lyrics-scroll">
               <div class="lyr-empty">等待播放曲目...</div>
             </div>
+            <div class="ipad-lyrics-scroll guide-pane" hidden></div>
           </div>
 
           <!-- Queue Drawer -->
@@ -2842,6 +2863,11 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
       <button class="btn gold sm" onclick="playSheetAlbum('Play Now')"><svg class="action-icon" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-play"/></svg>立即播放</button>
       <button class="btn sm" onclick="playSheetAlbum('Add Next')"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-next"/></svg>下一首播</button>
       <button class="btn sm" onclick="playSheetAlbum('Queue')"><svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-plus"/></svg>加入队列</button>
+    </div>
+    <div id="shGuideBar" hidden><button id="shGuideLead" type="button" class="btn sm"></button></div>
+    <div id="shGuideView" class="sheet-tracks" hidden>
+      <button id="shGuideBack" type="button" class="btn sm"></button>
+      <div id="shGuideMount"></div>
     </div>
     <div id="shTracks" class="sheet-tracks"></div>
   </div>
@@ -3284,6 +3310,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 <script src="/static/assets.js"></script>
 <script src="/static/lyric-timing.js"></script>
 <script src="/static/playback-state.js"></script>
+<script src="/static/active-guide.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s !== null && s !== undefined ? s : '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -3950,12 +3977,12 @@ function renderState() {
   guardLyricsCorrectionContext(cur);
   if ($('specsSheetBg').classList.contains('open')) {
     const np = cur && cur.now_playing;
-    const sig = np && [cur.zone_id || '', np.title || '', np.artist || '', np.album || '', getUiLang()].join('|');
+    const sig = np && [cur.zone_id || '', np.title || '', np.artist || '', np.album || '', np.length || 0, getUiLang()].join('|');
     if (sig !== _specsTrackSig) closeSpecsSheet();
   }
 
   if (!cur) {
-    renderTimingControls(null);
+    renderLyricsContent({});
     $('npTitle').textContent = selectedZoneId && zones.length
       ? L('所选音区不可用，请重新选择', 'Selected room is unavailable. Choose a room.')
       : state.connected ? L('未发现音频区域', 'No audio zone') : L('正在连接 Roon Core...', 'Connecting to Roon Core…');
@@ -5517,6 +5544,112 @@ async function ensureLyricsFallback(cur) {
   }, 900);
 }
 
+let nowGuide = {signature: '', mode: '', data: null, comparison: ''};
+
+function nowGuideSignature(zone) {
+  const np = zone && zone.now_playing;
+  return state && state.classical_guides_enabled && np && np.length
+    ? JSON.stringify([state.server_boot_id, state.classical_guides_revision, zone.zone_id, np.title, np.artist, np.album, np.length]) : '';
+}
+
+function loadNowGuide(zone) {
+  const signature = nowGuideSignature(zone);
+  if (nowGuide.signature === signature) return;
+  const request = {signature: signature, mode: '', data: null, comparison: ''};
+  nowGuide = request;
+  if (!signature) return;
+  const np = zone.now_playing;
+  const qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') +
+    '&album=' + encodeURIComponent(np.album || '') + '&length=' + encodeURIComponent(np.length);
+  api('/api/music-library/companion/now_guide' + qs).then(function(data) {
+    const latest = getZone();
+    if (nowGuide === request && signature === nowGuideSignature(latest) && data && data.matched && data.guide) {
+      request.data = data;
+      renderLyricsContent(latest, true);
+    }
+  }).catch(function() {});
+}
+
+function setNowGuideMode(mode) {
+  if (!nowGuide.data) return;
+  nowGuide.mode = mode;
+  if (mode === 'lyrics') nowGuide.comparison = '';
+  const zone = getZone();
+  if (zone) renderLyricsContent(zone, true);
+}
+
+async function playGuideTrack(id) {
+  const zone = getZone();
+  if (!zone) {
+    toast(L('请先选择音区', 'Choose a zone first'));
+    return;
+  }
+  try {
+    const result = await api('/api/music-library/companion/play_guide_track', {
+      guide_id: id, zone_id: zone.zone_id, action: 'Play Now'
+    });
+    toast(result.message || L('正在播放', 'Playing'));
+  } catch (error) {
+    handleControlError(error, L('无法播放该版本', 'Could not play this recording'));
+  }
+}
+
+function renderNowGuide(hasLyrics) {
+  const request = nowGuide;
+  const match = request.data;
+  const showGuide = !!match && (request.mode === 'guide' || (!request.mode && !hasLyrics));
+  ['lyricsScroll', 'ipadLyricsScroll'].forEach(function(id) {
+    const lyrics = $(id);
+    if (!lyrics) return;
+    const panel = lyrics.parentNode;
+    const guide = panel.querySelector('.guide-pane');
+    const toggle = panel.querySelector('.guide-switch');
+    lyrics.hidden = showGuide;
+    guide.hidden = !showGuide;
+    panel.classList.toggle('showing-guide', showGuide);
+    toggle.hidden = !match || !hasLyrics;
+    Array.prototype.forEach.call(toggle.querySelectorAll('button'), function(button) {
+      const mode = button.getAttribute('data-guide-mode');
+      button.textContent = mode === 'guide' ? L('导聆', 'Guide') : L('歌词', 'Lyrics');
+      button.setAttribute('aria-pressed', String(showGuide === (mode === 'guide')));
+    });
+    if (!showGuide) {
+      if (!guide.guideView) return;
+      guide.guideView = '';
+      guide.textContent = '';
+      return;
+    }
+    const key = JSON.stringify([request.signature, request.comparison, document.documentElement.lang]);
+    if (guide.guideView === key) return;
+    guide.guideView = key;
+    guide.textContent = '';
+    guide.scrollTop = 0;
+    const mount = document.createElement('div');
+    const hooks = {
+      onOpenGuide: function(guideId) {
+        request.mode = 'guide';
+        request.comparison = guideId;
+        renderNowGuide(hasLyrics);
+      },
+      onPlayTrack: playGuideTrack
+    };
+    if (request.comparison) {
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'btn sm';
+      back.setAttribute('data-guide-back', '');
+      back.textContent = L('返回当前导聆', 'Back to current guide');
+      back.addEventListener('click', function() { request.comparison = ''; renderNowGuide(hasLyrics); });
+      guide.appendChild(back);
+    }
+    guide.appendChild(mount);
+    const guard = function() { return nowGuide === request && guide.guideView === key; };
+    if (request.comparison) window.activeMusicGuide(mount, request.comparison, guard, hooks);
+    else window.renderActiveMusicGuide(mount, match.guide, guard, hooks);
+  });
+  return showGuide;
+}
+
 function renderLyricsContent(cur, forceHighlight) {
   guardLyricsCorrectionContext(cur);
   const np = cur.now_playing;
@@ -5548,8 +5681,10 @@ function renderLyricsContent(cur, forceHighlight) {
   const hasSync = !!(lyr && lyr.synced && lyr.lines && lyr.lines.length);
   const hasAny = !!(lyr && lyr.lines && lyr.lines.length);
   const isLoading = !!(lyr && lyr.loading);
+  loadNowGuide(cur);
+  const isGuide = renderNowGuide(hasAny);
   pill.classList.toggle('has-sync', hasSync);
-  $('lyrPillTxt').textContent = hasSync ? L('同步歌词', 'Synced lyrics') : (hasAny ? L('歌词', 'Lyrics') : (isLoading ? L('读取中...', 'Loading...') : L('无歌词', 'No lyrics')));
+  $('lyrPillTxt').textContent = isGuide ? L('导聆', 'Guide') : hasSync ? L('同步歌词', 'Synced lyrics') : (hasAny ? L('歌词', 'Lyrics') : (isLoading ? L('读取中...', 'Loading...') : L('无歌词', 'No lyrics')));
   if (np && !hasAny) ensureLyricsFallback(cur);
 
   const firstLine = (hasAny && lyr.lines[0] && lyr.lines[0].text) ? lyr.lines[0].text.slice(0, 18) : '';
@@ -5633,7 +5768,7 @@ function syncLyricsHighlight(forceScroll) {
   const cur = getZone();
   const lyr = cur && cur.lyrics;
   if (!lyr || !lyr.lines || !lyr.lines.length) return;
-  const boxes = [isWideIpad() ? $('ipadLyricsScroll') : $('lyricsScroll')].filter(Boolean);
+  const boxes = [isWideIpad() ? $('ipadLyricsScroll') : $('lyricsScroll')].filter(box => box && !box.hidden);
   if (!lyr.synced) {
     // Plain (unsynced) lyrics: gently follow playback progress proportionally unless user is scrolling
     const np = cur && cur.now_playing;
@@ -6798,6 +6933,9 @@ async function openAlbumSheet(alb, versions) {
   sheetReleaseKey = alb.release_key || '';
   versions = Array.isArray(versions) ? versions : [];
   _sheetTracks = [];
+  $('shGuideBar').hidden = true;
+  $('shGuideView').hidden = true;
+  $('shTracks').hidden = false;
   $('shTitle').textContent = sheetAlbumTitle;
   $('shArtist').textContent = sheetAlbumArtist;
   if ($('shMeta')) $('shMeta').textContent = '';
@@ -6862,6 +7000,73 @@ async function openAlbumSheet(alb, versions) {
     </div>`;
   });
   $('shTracks').innerHTML = rows.length ? rows.join('') : '<div style="text-align:center;color:var(--muted);padding:16px">' + L('请直接点上方「立即播放」', 'Use Play Now above') + '</div>';
+  bindSheetGuides(_sheetTracks, generation);
+}
+async function bindSheetGuides(tracks, generation) {
+  if (!(state && state.classical_guides_enabled) || !tracks.length) return;
+  try {
+    const data = await api('/api/music-library/companion/album_guides', {
+      album: sheetAlbumTitle, artist: sheetAlbumArtist,
+      tracks: tracks.slice(0, 400).map(function(track, index) {
+        return {idx: index, title: track.title || '', clean_title: track.clean_title || '',
+          subtitle: track.subtitle || '', length: track.guide_duration_sec || 0};
+      })
+    });
+    if (generation !== albumGeneration || !data || !data.matched) return;
+    const list = $('shTracks');
+    const elements = list.querySelectorAll('.tr-row');
+    Object.keys(data.row_guides).forEach(function(index) {
+      if (!elements[index]) return;
+      const id = data.row_guides[index].guide_id;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn sm tr-guide-button';
+      button.textContent = L('导聆', 'Guide');
+      button.addEventListener('click', function() { openSheetGuide(id, generation, button); });
+      elements[index].appendChild(button);
+    });
+    const lead = $('shGuideLead');
+    lead.textContent = L('专辑导聆', 'Album guide') + ' · ' + data.summary.matched_tracks +
+      L(' 首曲目', ' tracks');
+    lead.onclick = function() { openSheetGuide(data.summary.lead_guide_id, generation, lead); };
+    $('shGuideBar').hidden = false;
+  } catch (error) {}
+}
+
+function openSheetGuide(guideId, generation, trigger) {
+  const view = $('shGuideView');
+  const tracks = $('shTracks');
+  const bar = $('shGuideBar');
+  const back = $('shGuideBack');
+  const mount = $('shGuideMount');
+  const stack = [guideId];
+  view.hidden = false;
+  tracks.hidden = true;
+  bar.hidden = true;
+  function show() {
+    const id = stack[stack.length - 1];
+    back.textContent = stack.length > 1 ? L('返回导聆', 'Back to guide') : L('返回曲目', 'Back to tracks');
+    window.activeMusicGuide(mount, id, function() {
+      return generation === albumGeneration && !view.hidden && id === stack[stack.length - 1];
+    }, {onPlayTrack: playGuideTrack, onOpenGuide: function(comparisonId) {
+      stack.push(comparisonId);
+      show();
+    }});
+    view.scrollTop = 0;
+  }
+  back.onclick = function() {
+    stack.pop();
+    if (stack.length) {
+      show();
+    } else {
+      view.hidden = true;
+      tracks.hidden = false;
+      bar.hidden = false;
+      if (trigger) trigger.focus();
+    }
+  };
+  show();
+  back.focus();
 }
 function closeSheet() {
   albumGeneration++;
@@ -8290,7 +8495,8 @@ async function loadSpecsSheetData() {
   body.innerHTML = '<div id="specsAiSlot"></div><div style="text-align:center;padding:18px;color:var(--muted);font-size:13px">' + L('正在读取录音规格与随碟册...', 'Loading audio specs & booklets...') + '</div>';
   loadTrackAiBrief(false);
   try {
-    var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '') + '&zone_name=' + encodeURIComponent(cur.name || '');
+    var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '') + '&zone_name=' + encodeURIComponent(cur.name || '') +
+      '&length=' + encodeURIComponent(np.length || 0);
     var d = await api('/api/track/specs' + qs);
     if (reqGen !== _specsSessionGen || reqSig !== _specsTrackSig || reqId !== _specsReqId) return;
     _specsCache = d;
@@ -8493,7 +8699,7 @@ async function playFilterHitIdx(i) {
 async function openNewFilterPrompt() {
   var name = window.prompt('输入筛选书签名称（如：日系 · 近60天未听）：', '');
   if (!name || !name.trim()) return;
-  var zone = window.prompt('限定分区（留空为全部，可选：musicfinal / 古典 / 爵士 / 原声）：', '') || '';
+  var zone = window.prompt(L('输入已配置的曲库分区名称，留空为全部', 'Enter a configured library folder, or leave blank for all'), '') || '';
   var genre = window.prompt('限定流派（留空为全部，如：Jazz / Classical / J-Pop）：', '') || '';
   var daysStr = window.prompt('至少多少天未听（留空或 0 不限，如 90）：', '90') || '0';
   var r = await api('/api/filter_bookmarks', {

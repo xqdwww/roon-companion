@@ -66,6 +66,39 @@ from .taste_analyzer import TasteAnalyzerEngine
 STATIC = Path(__file__).parent / "static"
 ACTIONS = {"play", "pause", "playpause", "stop", "next", "previous"}
 
+
+class GuideTrackRow(BaseModel):
+    idx: int = Field(ge=0, lt=400)
+    title: str = Field(default="", max_length=1000)
+    clean_title: str = Field(default="", max_length=1000)
+    subtitle: str = Field(default="", max_length=1000)
+    length: float = Field(default=0, ge=0, allow_inf_nan=False)
+    duration_sec: float = Field(default=0, ge=0, allow_inf_nan=False)
+    duration_text: str = Field(default="", max_length=16)
+
+
+class AlbumGuidesRequest(BaseModel):
+    album: str = Field(default="", max_length=1000)
+    artist: str = Field(default="", max_length=1000)
+    tracks: list[GuideTrackRow] = Field(default_factory=list, max_length=400)
+
+
+class HallGuideTrack(BaseModel):
+    release_track_id: str = Field(default="", max_length=256)
+    path: str = Field(default="", max_length=4096)
+    local_relative_path: str = Field(default="", max_length=4096)
+
+
+class HallAlbumGuideRequest(BaseModel):
+    tracks: list[HallGuideTrack] = Field(default_factory=list, max_length=240)
+
+
+class PlayGuideRequest(BaseModel):
+    guide_id: str = Field(min_length=1, max_length=256)
+    zone_id: str | None = None
+    action: str = "Play Now"
+
+
 _ASSET_TOKEN_PREFIXES = (
     "/api/cover/",
     "/api/art/",
@@ -337,7 +370,11 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     def state_payload(st: dict) -> dict:
         if "state_seq" not in st:
             st = {**st, "state_seq": next(fallback_sequence)}
-        return {"server_boot_id": fallback_boot_id, **st, **state_features, "favorites_rev": db.favorites_rev}
+        guide_mtime = features.classical_guides.get_store_mtime_ns()
+        return {"server_boot_id": fallback_boot_id, **st, **state_features,
+                "classical_guides_enabled": bool(guide_mtime),
+                "classical_guides_revision": str(guide_mtime),
+                "favorites_rev": db.favorites_rev}
 
     def broadcast_state(st: dict) -> None:
         if not main_loop or not clients:
@@ -710,6 +747,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     def display():
         return FileResponse(STATIC / "display.html")
 
+    @app.get("/static/active-guide.js", include_in_schema=False)
     @app.get("/static/assets.js", include_in_schema=False)
     @app.get("/static/lyric-timing.js", include_in_schema=False)
     @app.get("/static/playback-state.js", include_in_schema=False)
@@ -874,8 +912,11 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     @app.get("/api/lyrics")
     async def api_lyrics(title: str = "", artist: str = "", album: str = ""):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, db.find_lyrics, title, artist, album)
+        identity = (title.strip(), artist.strip(), album.strip())
+        result = await asyncio.to_thread(db.find_lyrics, *identity)
+        if isinstance(player, RoonBridge) and identity[0]:
+            player.publish_lyrics(identity, result, fill_only=True)
+        return result
 
     async def write_lyrics(track, operation, *args):
         if settings_mgr.settings_readonly or settings_mgr.lan_sensitive_locked:
@@ -887,6 +928,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             result = await asyncio.to_thread(operation, identity, track.selection_revision, *args)
         except LyricConflict as exc:
             latest = await asyncio.to_thread(db.find_lyrics, *identity)
+            if isinstance(player, RoonBridge):
+                player.publish_lyrics(identity, latest)
             return JSONResponse({"error": str(exc), "lyrics": latest}, status_code=409)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -1494,7 +1537,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         cls_specific = bool(
             cls_res.get("intent") and cls_res["intent"].get("specific") and cls_res.get("matched")
         )
-        if not cls_specific:
+        cls_qualified = bool((cls_res.get("intent") or {}).get("qualified"))
+        if not cls_specific and not cls_qualified:
             alb_hits = []
             for a in albs_cache:
                 t = a.get("title") or ""
@@ -1521,7 +1565,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             if tk not in seen_tr:
                 seen_tr.add(tk)
                 tracks_out.append(ctr)
-        if not cls_specific or len(tracks_out) < 8:
+        if not cls_qualified and (not cls_specific or len(tracks_out) < 8):
             for tr in db.search_indexed_tracks_ranked(terms, limit=min(50, limit + 10)):
                 nas_alb = tr.get("album") or ""
                 alb_obj = (
@@ -1816,6 +1860,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/settings/clear_lyrics_cache")
     def api_clear_lyrics_cache():
         removed = db.clear_lyrics_cache()
+        if isinstance(player, RoonBridge):
+            player.clear_lyrics_cache()
         return {"ok": True, "removed": removed, "message": f"已清空 {removed} 条在线歌词缓存"}
 
     @app.get("/api/catalog/search")
@@ -1993,10 +2039,13 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
 
     # --- Companion Features: Specs, Booklets, 3-Step Trail, Instrumental Cue, Weekly Clues, Filters, Radio Preview ---
     @app.get("/api/track/specs")
-    async def api_track_specs(title: str = "", artist: str = "", album: str = "", zone_name: str = ""):
+    async def api_track_specs(
+        title: str = "", artist: str = "", album: str = "", zone_name: str = "",
+        length: float = Query(default=0, ge=0, allow_inf_nan=False),
+    ):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
-            None, features.get_track_specs, title, artist, album, zone_name
+            None, features.get_track_specs, title, artist, album, zone_name, length
         )
 
     @app.get("/api/track/ai_brief")
@@ -2034,11 +2083,65 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         )
 
     @app.get("/api/display/instrumental_cue")
-    async def api_display_inst_cue(title: str = "", artist: str = "", album: str = ""):
+    async def api_display_inst_cue(
+        title: str = "", artist: str = "", album: str = "",
+        length: float = Query(default=0, ge=0, allow_inf_nan=False),
+    ):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
-            None, features.get_instrumental_cue, title, artist, album
+            None, features.get_instrumental_cue, title, artist, album, length
         )
+
+    @app.get("/api/music-library/active/{guide_id}")
+    def api_active_guide(guide_id: str):
+        guide = features.classical_guides.load_active_guide_payload(guide_id)
+        if guide is None:
+            raise HTTPException(404, "guide_not_found")
+        return guide
+
+    @app.get("/api/music-library/companion/now_guide")
+    def api_now_guide(
+        title: str = "", artist: str = "", album: str = "",
+        length: float = Query(default=0, ge=0, allow_inf_nan=False),
+    ):
+        return features.resolve_now_classical_guide(title, artist, album, length)
+
+    @app.get("/api/music-library/companion/album_guides")
+    def api_album_guides(album: str = "", artist: str = ""):
+        return features.resolve_album_classical_guides(album, artist)
+
+    @app.post("/api/music-library/companion/album_guides")
+    def api_visible_album_guides(body: AlbumGuidesRequest):
+        return features.resolve_album_classical_guides(
+            body.album, body.artist, [track.model_dump() for track in body.tracks],
+        )
+
+    @app.get("/api/music-library/companion/hall_resolve")
+    def api_hall_resolve(release_track_id: str = "", path: str = ""):
+        store = features.classical_guides
+        gid = store.resolve_guide_id(release_track_id=release_track_id, path=path)
+        guide = store.load_active_guide_payload(gid)
+        return {"matched": True, "guide_id": gid, "guide": guide} if guide else {"matched": False}
+
+    @app.post("/api/music-library/companion/hall_album_lead")
+    def api_hall_album_lead(body: HallAlbumGuideRequest):
+        return features.classical_guides.lookup_hall_album_lead(
+            [track.model_dump() for track in body.tracks],
+        )
+
+    @app.get("/api/music-library/companion/playable_meta/{guide_id}")
+    def api_guide_playable_meta(guide_id: str):
+        meta = features.classical_guides.lookup_playable_meta(guide_id)
+        if meta is None:
+            raise HTTPException(404, "guide_not_found")
+        return {"ok": True, "meta": meta}
+
+    @app.post("/api/music-library/companion/play_guide_track")
+    def api_play_guide_track(body: PlayGuideRequest):
+        require_zone(body.zone_id)
+        if body.action not in {"Play Now", "Queue", "Add Next"}:
+            raise HTTPException(422, "unsupported_playback_action")
+        return features.play_classical_guide_track(body.guide_id, body.zone_id, body.action)
 
     @app.get("/api/weekly_clues")
     async def api_weekly_clues(force: bool = False):
@@ -2321,6 +2424,24 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 image_key=release["image_key"], release_key=release["release_key"],
             )
 
+        def hall_classical_guide(album):
+            store = features.classical_guides
+            lead = store.lookup_hall_album_lead([
+                {"release_track_id": track.release_track_id, "path": track.relative_path}
+                for track in album.tracks[:240] if track.release_track_id or track.relative_path
+            ])
+            if lead["matched"]:
+                return lead
+            result = features.resolve_album_classical_guides(
+                album.title, album.artist, [
+                    {"idx": idx, "title": track.title, "length": track.duration_seconds}
+                    for idx, track in enumerate(album.tracks[:400])
+                ],
+            )
+            gid = result["summary"].get("lead_guide_id")
+            guide = store.load_active_guide_payload(gid) if gid else None
+            return {"matched": True, "guide_id": gid, "guide": guide} if guide else {"matched": False}
+
         app.include_router(
             create_hall_router(
                 cfg.hall_catalogue,
@@ -2329,6 +2450,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 settings_mgr=settings_mgr,
                 availability_checker=hall_check if isinstance(player, RoonBridge) else None,
                 play_release=hall_play if isinstance(player, RoonBridge) else None,
+                classical_guide_for_album=hall_classical_guide if cfg.classical_guides_store else None,
             )
         )
 

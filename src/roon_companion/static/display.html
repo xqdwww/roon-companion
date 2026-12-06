@@ -319,17 +319,18 @@ html.disp-sz-xl .ll.active .tr { font-size: 22px; }
 
 /* A5 Instrumental Movement Cue Callout */
 .inst-cue-box {
-  margin-top: 16px; padding: 14px 16px; border-radius: 14px;
+  margin-top: 8px; padding: 16px 18px; border-radius: 14px;
   background: rgba(230, 191, 103, 0.09); border: 1px solid rgba(230, 191, 103, 0.28);
 }
 .inst-cue-src {
-  font-size: 11px; font-weight: 700; color: var(--gold); letter-spacing: 0.06em; margin-bottom: 6px;
+  font-size: 14px; font-weight: 700; color: var(--gold); margin-bottom: 8px;
 }
 .inst-cue-txt {
-  font-size: 17px; line-height: 1.62; color: #f0efe9; font-weight: 500;
+  font-size: 21px; line-height: 1.5; color: var(--text); font-weight: 500;
 }
-html.disp-sz-lg .inst-cue-txt { font-size: 19px; }
-html.disp-sz-xl .inst-cue-txt { font-size: 21px; }
+html.disp-sz-lg .inst-cue-txt { font-size: 24px; }
+html.disp-sz-xl .inst-cue-txt { font-size: 29px; }
+#instKicker[hidden] { display: none; }
 
 /* Ambient Standby Clock + Daily Album Art Frame */
 #clockScreen {
@@ -629,7 +630,7 @@ var displaySeekDrag = "";
 var wakeSentinel = null, wakeOn = false;
 var dimLevel = Number(localStorage.getItem('roon_disp_dim') || 0);
 var fontScaleLevel = Number(localStorage.getItem('roon_disp_font_scale') || 0);
-var _instCueSig = '';
+var instrumentalRequest = null;
 var toastTimer = null;
 
 function localDateKey(d) {
@@ -1200,6 +1201,7 @@ function render() {
     $('displaySeek').disabled = true;
     $('dLyrics').innerHTML = '';
     lastLyrSig = '';
+    instrumentalRequest = null;
     _dispLyricTimes = [];
     return;
   }
@@ -1228,7 +1230,7 @@ function render() {
   var translations = hasLines ? lyr.lines.filter(function(line) { return line.trans; }) : [];
   var transCount = translations.length;
   var firstTrans = transCount ? translations[0].trans : '';
-  var sig = JSON.stringify([np.title, np.artist, np.album, lyr && lyr.synced, hasLines ? lyr.lines.length : 0,
+  var sig = JSON.stringify([instrumentalRevision(), z.zone_id, np.title, np.artist, np.album, np.length, lyr && lyr.synced, hasLines ? lyr.lines.length : 0,
     firstTxt, nextSig, lyr && lyr.original_hash, lyr && lyr.translated, lyr && lyr.selection_revision,
     transCount, firstTrans]);
   if (sig !== lastLyrSig) {
@@ -1236,6 +1238,7 @@ function render() {
     activeIdx = -1;
     _dispLyricTimes = [];
     if (hasLines) {
+      instrumentalRequest = null;
       if (lyr.synced) {
         _dispLyricTimes = lyr.lines.map(function(ln) { return Number(ln.t) || 0; });
         $('dLyrics').innerHTML = lyr.lines.map(function(ln, i) {
@@ -1255,33 +1258,48 @@ function render() {
       ) : '';
       $('dLyrics').innerHTML =
         '<div class="inst-card">' +
-          '<div class="inst-kicker">' + (np.length ? '暂未找到歌词' : '在线直播电台') + '</div>' +
+          '<div id="instKicker" class="inst-kicker">' + (np.length ? '暂未找到歌词' : '在线直播电台') + '</div>' +
           '<div id="instCueSlot"></div>' +
           upHtml +
         '</div>';
-      if (np.length) fetchInstrumentalCue(np);
+      if (np.length) fetchInstrumentalCue(np, z.zone_id);
+      else instrumentalRequest = null;
     }
   }
   tick();
 }
 
-function fetchInstrumentalCue(np) {
-  var sig = (np.title || '') + '|' + (np.artist || '') + '|' + (np.album || '');
-  if (!sig) return;
-  _instCueSig = sig;
-  var qs = '?title=' + encodeURIComponent(np.title || '') + '&artist=' + encodeURIComponent(np.artist || '') + '&album=' + encodeURIComponent(np.album || '');
-  fetch('/api/display/instrumental_cue' + qs, {headers: authHeaders({})})
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (_instCueSig !== sig) return;
-      var slot = $('instCueSlot');
-      if (!slot || !d || !d.cue) return;
-      var metaBadge = (d.source_label || '聆听提示') + (d.spec_badge ? ' · ' + d.spec_badge : '');
-      slot.innerHTML =
-        '<div class="inst-cue-box">' +
-          '<div class="inst-cue-src">' + esc(metaBadge) + '</div>' +
-          '<div class="inst-cue-txt">' + esc(d.cue) + '</div>' +
-        '</div>';
+function instrumentalRevision() {
+  return typeof state !== 'undefined' && state ? state.classical_guides_revision : '';
+}
+
+function paintInstrumentalCue(data) {
+  var slot = $('instCueSlot');
+  if (!slot || !data || !data.cue) return;
+  var source = (data.source_label || '聆听提示') + (data.spec_badge ? ' · ' + data.spec_badge : '');
+  slot.innerHTML = '<div class="inst-cue-box"><div class="inst-cue-src">' + esc(source) +
+    '</div><div class="inst-cue-txt">' + esc(data.cue) + '</div></div>';
+  var kicker = $('instKicker');
+  if (kicker) kicker.hidden = true;
+}
+
+function fetchInstrumentalCue(np, zoneId) {
+  if (!np.title) return;
+  var signature = JSON.stringify([instrumentalRevision(), zoneId, np.title, np.artist, np.album, np.length]);
+  if (instrumentalRequest && instrumentalRequest.signature === signature) {
+    paintInstrumentalCue(instrumentalRequest.data);
+    return;
+  }
+  var request = {signature: signature, data: null};
+  instrumentalRequest = request;
+  var qs = '?title=' + encodeURIComponent(np.title) + '&artist=' + encodeURIComponent(np.artist || '') +
+    '&album=' + encodeURIComponent(np.album || '') + '&length=' + encodeURIComponent(np.length);
+  return fetch('/api/display/instrumental_cue' + qs, {headers: authHeaders({})})
+    .then(function(response) { return response.ok ? response.json() : null; })
+    .then(function(data) {
+      if (instrumentalRequest !== request) return;
+      request.data = data;
+      paintInstrumentalCue(data);
     })
     .catch(function() {});
 }

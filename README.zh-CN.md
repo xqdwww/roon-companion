@@ -31,7 +31,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 
 截图使用虚构的曲库、封面、歌词和音区。
 
-[下载 v1.2.0](https://github.com/xqdwww/roon-companion/archive/refs/tags/v1.2.0.zip) · [更新记录](CHANGELOG.md#120--2026-12-04)
+[发行版本](https://github.com/xqdwww/roon-companion/releases) · [1.3.0 更新记录](CHANGELOG.md#130--2026-12-06)
 
 ---
 
@@ -40,7 +40,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 环境要求：**Python 3.11+**。
 
 ```bash
-git clone --branch v1.2.0 https://github.com/xqdwww/roon-companion.git
+git clone https://github.com/xqdwww/roon-companion.git
 cd roon-companion
 python3 -m venv .venv
 . .venv/bin/activate
@@ -122,6 +122,7 @@ cp config.example.json config.json
 | `settings_readonly` | `ROON_SETTINGS_READONLY` | `false` | 锁定网页端所有服务端设置修改为只读 |
 | `allow_lan_settings_write` | `ROON_ALLOW_LAN_SETTINGS_WRITE` | `false` | 局域网免鉴权模式下是否显式允许修改 AI 及敏感曲库接口 |
 | `hall_enabled`, `hall_catalogue` | `CONCERT_HALL_ENABLED`, `CONCERT_CATALOGUE` | `false`, `null` | 启用 `/hall-app/` 音乐厅及对应的本地 `catalogue.json` 路径 |
+| `classical_guides_store` | `CLASSICAL_GUIDES_STORE` | `null` | 用户自行提供的 SQLite 古典导聆库路径 |
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | 可选 AI 服务商预设、端点、密钥与模型（未配置时自动走本地规则） |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | 默认网络曲库平台、区服及打开方式（`web` 网页 / `app_uri` 客户端 App） |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | 内置列表 | 可选自定义在线电台 JSON 文件路径 |
@@ -134,6 +135,12 @@ cp config.example.json config.json
 - 在局域网免鉴权模式下，AI 接口与敏感曲库凭据默认锁定不可通过网页修改（`403`），需配置令牌或显式开启 `ROON_ALLOW_LAN_SETTINGS_WRITE=true`。
 
 ---
+
+## 可选古典导聆
+
+将 `CLASSICAL_GUIDES_STORE` 或 `classical_guides_store` 指向自己的 SQLite 导聆库。索引 `music_root` 后，匹配的录音会在播放页和专辑抽屉显示导聆，桌面展示屏会显示纯器乐聆听提示。启用音乐厅时，也可在其中查看导聆。播放对照版本需要匹配本地曲目并在 Roon 中确认唯一发行版本。
+
+伴侣以只读方式打开 SQLite，安装包不包含导聆内容。数据库需要 `tracks(id, album_id, disc, track, details, base)` 和 `aliases(key, id)`，可选 `comparisons(id, payload)`、`file_manifest(relative_path, track_id)` 和 `track_keys(id, nas_id, release_track_id, path, local_relative_path)`。`base` 是含 `track`、`work` 和 `sections` 的 JSON 对象，录音时长存于 `details` JSON 对象，对照条目存于 `payload` JSON 数组。使用相对于 `music_root` 的 `path:` 别名或文件清单路径可跨设备匹配，文件清单保留文件名大小写。未配置路径或文件缺失时，功能自动停用。
 
 ## 可选音乐厅与封面审计
 

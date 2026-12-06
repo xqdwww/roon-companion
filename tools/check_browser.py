@@ -12,7 +12,7 @@ from roon_companion.hall import _render_index
 STATIC = Path(__file__).resolve().parents[1] / "src" / "roon_companion" / "static"
 NODE = os.environ.get("NODE", "node")
 UNSUPPORTED_METHODS = re.compile(
-    r"\.\s*(?:replaceAll|flat|at)\s*\(|Object\s*\.\s*fromEntries\b"
+    r"\.\s*(?:replaceAll|flat|at|replaceChildren)\s*\(|Object\s*\.\s*fromEntries\b"
 )
 ES2018_PARSER = """
 const fs = require('node:fs');
@@ -64,14 +64,18 @@ class Scripts(HTMLParser):
 
 def main():
     sources = []
-    for name in ("index.html", "display.html", "hall.py"):
+    pages = [(name, (STATIC / name).read_text(encoding="utf-8")) for name in ("index.html", "display.html")]
+    pages += [("hall.py", _render_index()), ("hall.py with guides", _render_index(True))]
+    for name, page in pages:
         parser = Scripts()
-        parser.feed(_render_index() if name == "hall.py" else (STATIC / name).read_text(encoding="utf-8"))
+        parser.feed(page)
         if missing := parser.label_ids - parser.ids:
             raise ValueError(f"Unresolved aria-labelledby targets in {name}: {', '.join(sorted(missing))}")
         if not parser.scripts:
             raise ValueError(f"No browser script in {name}")
         sources.append((name, "\n".join(parser.scripts), parser.handlers))
+    if not (STATIC / "active-guide.js").is_file():
+        raise ValueError("Missing packaged active-guide.js")
     for path in sorted(STATIC.glob("*.js")):
         sources.append((path.name, path.read_text(encoding="utf-8"), []))
 

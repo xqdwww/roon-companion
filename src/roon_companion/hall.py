@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
 from fastapi import APIRouter, HTTPException
@@ -115,6 +115,8 @@ def _normalize_chinese_act(title: str) -> str:
 class _Track:
     title: str
     duration_seconds: int
+    release_track_id: str = ""
+    relative_path: str = ""
 
     def as_public_dict(self) -> dict[str, object]:
         return {
@@ -181,6 +183,36 @@ def _integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _catalogue_release_track_id(value: object) -> str:
+    """Keep only opaque, single-token release identities from optional catalogue data."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not value or len(value) > 256 or any(char.isspace() or ord(char) < 0x20 for char in value):
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", value):
+        return ""
+    return value
+
+
+def _catalogue_relative_path(value: object) -> str:
+    """Keep a portable relative path while rejecting traversal and absolute forms."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip().replace("\\", "/")
+    if (
+        not value
+        or len(value) > 4096
+        or any(ord(char) < 0x20 for char in value)
+        or ":" in value
+    ):
+        return ""
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts:
+        return ""
+    return value
+
+
 def _parse_catalogue(payload: object) -> tuple[_Album, ...]:
     """Return a fully validated public catalogue, or an empty one."""
     if not isinstance(payload, dict):
@@ -231,7 +263,19 @@ def _parse_catalogue(payload: object) -> tuple[_Album, ...]:
                 or duration_seconds < 0
             ):
                 return ()
-            tracks.append(_Track(title=track_title, duration_seconds=duration_seconds))
+            raw_relative_path = raw_track.get("relative_path")
+            if raw_relative_path is None:
+                raw_relative_path = raw_track.get("local_relative_path")
+            if raw_relative_path is None:
+                raw_relative_path = raw_track.get("path")
+            tracks.append(
+                _Track(
+                    title=track_title,
+                    duration_seconds=duration_seconds,
+                    release_track_id=_catalogue_release_track_id(raw_track.get("release_track_id")),
+                    relative_path=_catalogue_relative_path(raw_relative_path),
+                )
+            )
 
         albums.append(
             _Album(
@@ -852,10 +896,160 @@ def _build_dual_plans(
     return {"plans": plans, "ai_used": ai_used, "note": note}
 
 
-def _render_index() -> str:
+def _render_index(include_classical_guide: bool = False) -> str:
     """Build the static ES2018 page; catalogue values arrive through JSON and DOM textContent."""
 
     page_title = html.escape("古典与爵士音乐厅")
+    classical_guide_asset = (
+        '<script src="/static/active-guide.js"></script>' if include_classical_guide else ""
+    )
+    classical_guide_markup = ""
+    classical_guide_functions = ""
+    classical_guide_open = ""
+    if include_classical_guide:
+        classical_guide_markup = """
+    <div id="classical-guide-panel" class="classical-guide-panel hidden" aria-label="馆藏导聆">
+      <div class="toolbar">
+        <h4 id="classical-guide-title">馆藏导聆</h4>
+        <span class="spacer"></span>
+        <button type="button" id="classical-guide-back" hidden>返回导聆摘要</button>
+      </div>
+      <div id="classical-guide-view"></div>
+    </div>
+"""
+        classical_guide_functions = """
+        var classicalGuidePanel = document.querySelector("#classical-guide-panel");
+        var classicalGuideTitle = document.querySelector("#classical-guide-title");
+        var classicalGuideBack = document.querySelector("#classical-guide-back");
+        var classicalGuideView = document.querySelector("#classical-guide-view");
+        var classicalGuidePayload = null;
+        var classicalGuideRevision = 0;
+
+        function classicalGuideIsCurrent(revision) {
+          return classicalGuideRevision === revision && !classicalGuidePanel.classList.contains("hidden");
+        }
+
+        function classicalGuideZone() {
+          if (document.body.classList.contains("embedded") && window.parent && window.parent !== window) {
+            try {
+              if (typeof window.parent.getZone === "function") {
+                var selected = window.parent.getZone();
+                return selected ? selected.zone_id : "";
+              }
+            } catch (error) { /* A restricted parent keeps the local selection. */ }
+          }
+          return (zoneInput.value || "").trim();
+        }
+
+        function classicalGuideHooks() {
+          return {
+            onPlayTrack: function (guideId, label, action) {
+              playClassicalGuideTrack(guideId, action || "Play Now");
+            },
+            onOpenGuide: function (guideId, label) {
+              inspectClassicalGuide(guideId, label);
+            }
+          };
+        }
+
+        function renderClassicalGuide(guide, title, showBack) {
+          classicalGuideTitle.textContent = title || "馆藏导聆";
+          classicalGuideBack.hidden = !showBack;
+          if (!guide || typeof window.renderActiveMusicGuide !== "function") {
+            classicalGuideView.textContent = guide ? "馆藏导聆组件暂不可用。" : "暂无馆藏导聆。";
+            return;
+          }
+          var revision = classicalGuideRevision;
+          window.renderActiveMusicGuide(
+            classicalGuideView,
+            guide,
+            function () { return classicalGuideIsCurrent(revision); },
+            classicalGuideHooks()
+          );
+        }
+
+        function showClassicalGuide(payload) {
+          if (!payload || !payload.matched || !payload.guide_id || !payload.guide) return;
+          classicalGuidePayload = payload;
+          classicalGuideRevision += 1;
+          classicalGuidePanel.classList.remove("hidden");
+          renderClassicalGuide(payload.guide, "馆藏导聆", false);
+        }
+
+        function resetClassicalGuide() {
+          classicalGuideRevision += 1;
+          classicalGuidePayload = null;
+          classicalGuidePanel.classList.add("hidden");
+          classicalGuideBack.hidden = true;
+          classicalGuideView.textContent = "";
+        }
+
+        function loadClassicalGuide(albumId) {
+          var revision = classicalGuideRevision;
+          fetch("./api/classical-guide?album_id=" + encodeURIComponent(albumId), {
+            headers: authenticatedHeaders({ "Accept": "application/json" })
+          })
+            .then(function (response) {
+              if (!response.ok) throw new Error("classical guide failed");
+              return response.json();
+            })
+            .then(function (payload) {
+              if (classicalGuideRevision === revision && payload && payload.matched) {
+                showClassicalGuide(payload);
+              }
+            })
+            .catch(function () { /* The local/AI guide remains the primary insight. */ });
+        }
+
+        function playClassicalGuideTrack(guideId, action) {
+          var zoneId = classicalGuideZone();
+          if (!zoneId) {
+            status.textContent = "请先填写音区 ID。";
+            zoneInput.focus();
+            return;
+          }
+          fetch("/api/music-library/companion/play_guide_track", {
+            method: "POST",
+            headers: authenticatedHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ guide_id: guideId, zone_id: zoneId, action: action || "Play Now" })
+          })
+            .then(function (response) {
+              return response.json().then(function (payload) {
+                if (!response.ok || !payload || !payload.ok) throw new Error("guide playback failed");
+              });
+            })
+            .then(function () { status.textContent = "已请求播放导聆曲目。"; })
+            .catch(function () { status.textContent = "导聆曲目播放未启动，请检查音区与 Roon 连接。"; });
+        }
+
+        function inspectClassicalGuide(guideId, label) {
+          if (!guideId || typeof window.activeMusicGuide !== "function") {
+            classicalGuideView.textContent = "馆藏导聆组件暂不可用。";
+            return;
+          }
+          classicalGuideRevision += 1;
+          var revision = classicalGuideRevision;
+          classicalGuidePanel.classList.remove("hidden");
+          classicalGuideTitle.textContent = label ? "比较导聆 · " + label : "比较导聆";
+          classicalGuideBack.hidden = false;
+          window.activeMusicGuide(
+            classicalGuideView,
+            guideId,
+            function () { return classicalGuideIsCurrent(revision); },
+            classicalGuideHooks()
+          );
+        }
+
+        classicalGuideBack.addEventListener("click", function () {
+          if (!classicalGuidePayload) return;
+          classicalGuideRevision += 1;
+          renderClassicalGuide(classicalGuidePayload.guide, "馆藏导聆", false);
+        });
+"""
+        classical_guide_open = """
+          resetClassicalGuide();
+          loadClassicalGuide(albumId);
+"""
     return f"""<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -974,6 +1168,7 @@ def _render_index() -> str:
       }}
       .unit-actions {{ display: flex; gap: 0.35rem; flex-shrink: 0; }}
       .guide-panel {{ border-top: 1px solid var(--border); margin-top: 0.8rem; padding-top: 0.8rem; }}
+      .classical-guide-panel {{ border-top: 1px solid var(--border); margin-top: 0.8rem; padding-top: 0.8rem; }}
       ul#albums {{
         list-style: none;
         padding: 0;
@@ -1082,10 +1277,12 @@ def _render_index() -> str:
         <button type="button" id="close-guide">关闭</button>
       </div>
       <p id="guide-copy" class="muted"></p>
+      {classical_guide_markup}
     </section>
     <button type="button" id="reset-filter" hidden>清除筛选</button>
     <ul id="albums" aria-label="馆藏专辑"></ul>
 
+    {classical_guide_asset}
     <script>
       (function () {{
         "use strict";
@@ -1103,6 +1300,7 @@ def _render_index() -> str:
         var curatePanel = document.querySelector("#curate-panel");
         var curatePlans = document.querySelector("#curate-plans");
         var curateNote = document.querySelector("#curate-note");
+{classical_guide_functions}
 
         var resetFilter = document.querySelector("#reset-filter");
         var allAlbums = null;
@@ -1297,6 +1495,7 @@ def _render_index() -> str:
           guidePanel.classList.remove("hidden");
           guideTitle.textContent = "正在整理导聆…";
           guideCopy.textContent = "";
+{classical_guide_open}
           fetch("./api/ai/guide", {{
             method: "POST",
             headers: authenticatedHeaders({{ "Content-Type": "application/json" }}),
@@ -1638,6 +1837,7 @@ def create_hall_router(
     availability_checker: Callable[..., object] | None = None,
     user_state_path: Path | None = None,
     play_release: Callable[[_Album, str], bool] | None = None,
+    classical_guide_for_album: Callable[[_Album], dict] | None = None,
 ) -> APIRouter:
     """Create the optional concert-hall API and native HTML view."""
 
@@ -1653,7 +1853,7 @@ def create_hall_router(
 
     @router.get("/", response_class=HTMLResponse)
     def hall_index() -> HTMLResponse:
-        return HTMLResponse(_render_index())
+        return HTMLResponse(_render_index(classical_guide_for_album is not None))
 
     @router.get("/api/catalogue")
     def get_catalogue(
@@ -1724,6 +1924,32 @@ def create_hall_router(
             config=config,
             settings_mgr=settings_mgr,
         )
+
+    if classical_guide_for_album is not None:
+
+        @router.get("/api/classical-guide")
+        def classical_guide(album_id: str = "") -> dict[str, object]:
+            album = albums_by_id.get(album_id)
+            if album is None:
+                raise HTTPException(status_code=404, detail="Unknown album")
+            try:
+                payload = classical_guide_for_album(album)
+            except Exception:
+                return {"matched": False}
+            if not isinstance(payload, Mapping):
+                return {"matched": False}
+            matched = bool(payload.get("matched"))
+            if not matched:
+                return {"matched": False}
+            guide_id = payload.get("guide_id")
+            guide = payload.get("guide")
+            if not isinstance(guide_id, str) or not guide_id.strip() or not isinstance(guide, Mapping):
+                return {"matched": False}
+            return {
+                "matched": True,
+                "guide_id": guide_id,
+                "guide": dict(guide),
+            }
 
     @router.get("/api/user-state")
     def get_user_state() -> dict[str, object]:

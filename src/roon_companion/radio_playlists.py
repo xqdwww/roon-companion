@@ -26,18 +26,6 @@ def publish_playlist(music_root, state_dir, path, lines):
     return edit_library_file(music_root, state_dir, path, write)
 
 
-# Clean up any legacy filenames when upgrading station roster so Roon never shows duplicates
-LEGACY_M3U_FILES = [
-    ("爵士", "01 深夜微醺爵士电台.m3u8"),
-    ("古典", "02 沉浸古典音乐厅.m3u8"),
-    ("原声", "03 电影与游戏原声漫游.m3u8"),
-    ("musicfinal", "04 雨夜治愈纯音电台.m3u8"),
-    ("musicfinal", "05 华语粤语精选电台.m3u8"),
-    ("musicfinal", "06 日系流行与摇滚电台.m3u8"),
-    ("musicfinal", "07 经典欧美摇滚电台.m3u8"),
-    ("musicfinal", "08 今日全库随机盲盒.m3u8"),
-]
-
 # Each playlist uses relative paths in one configured library partition.
 NATIVE_STATIONS = [
     {
@@ -564,15 +552,6 @@ class NativeRadioManager:
             "matched_albums": len({p.parent for p in pools[zone]}),
             "fresh_pct": round(100 * fresh_count / len(lines)), "path": str(path),
         }
-
-    def _cleanup_legacy_playlists(self):
-        partitions = self.library_partitions()
-        for z, fn in LEGACY_M3U_FILES:
-            if z not in partitions:
-                continue
-            p = partitions[z] / fn
-            if os.path.isfile(p):
-                edit_library_file(self.music_root, self.state_dir, p, None)
 
     def full_sync_and_refresh(self) -> dict:
         """Full new-album-aware pipeline: refresh Roon cache + re-scan local paths + rebuild M3U8 playlists."""
@@ -1151,11 +1130,6 @@ class NativeRadioManager:
                 "fresh_pct": new_ratio,
                 "path": m3u_path,
             })
-
-        try:
-            self._cleanup_legacy_playlists()
-        except (OSError, ValueError):
-            return {"ok": False, "error": "Legacy playlist could not be archived", "stations": summary}
 
         self.playlist_signatures = new_sigs
         self.rotation_history = new_history

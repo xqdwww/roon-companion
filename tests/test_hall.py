@@ -5,7 +5,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from roon_companion.hall import _HallUserState, _normalize_chinese_act, create_hall_router
+from roon_companion.hall import (
+    _HallUserState,
+    _normalize_chinese_act,
+    _parse_catalogue,
+    create_hall_router,
+)
 
 
 def _write_catalogue(path: Path) -> None:
@@ -134,6 +139,104 @@ def test_index_is_static_and_uses_text_content_for_catalogue_values(
         in response.text
     )
     assert 'value="default"' not in response.text
+
+
+def test_classical_guide_integration_is_opt_in_and_rejects_unknown_albums(
+    tmp_path: Path,
+) -> None:
+    catalogue_path = tmp_path / "catalogue.json"
+    _write_catalogue(catalogue_path)
+
+    standalone = FastAPI()
+    standalone.include_router(
+        create_hall_router(catalogue_path, lambda _album_id, _zone_id: True)
+    )
+    with TestClient(standalone) as client:
+        standalone_html = client.get("/hall-app/").text
+        assert "/static/active-guide.js" not in standalone_html
+        assert "./api/classical-guide?" not in standalone_html
+        assert client.get("/hall-app/api/classical-guide", params={"album_id": "album-1"}).status_code == 404
+
+    callback_ids: list[str] = []
+
+    def guide_for_album(album: object) -> dict:
+        callback_ids.append(album.album_id)  # type: ignore[attr-defined]
+        return {
+            "matched": True,
+            "guide_id": "guide-1",
+            "guide": {"track": {}, "work": {}, "sections": []},
+        }
+
+    integrated = FastAPI()
+    integrated.include_router(
+        create_hall_router(
+            catalogue_path,
+            lambda _album_id, _zone_id: True,
+            classical_guide_for_album=guide_for_album,
+        )
+    )
+    with TestClient(integrated) as client:
+        integrated_html = client.get("/hall-app/").text
+        matched = client.get(
+            "/hall-app/api/classical-guide", params={"album_id": "album-1"}
+        )
+        unknown = client.get(
+            "/hall-app/api/classical-guide", params={"album_id": "unknown"}
+        )
+
+    assert "/static/active-guide.js" in integrated_html
+    assert "./api/classical-guide?" in integrated_html
+    assert "onPlayTrack" in integrated_html
+    assert "onOpenGuide" in integrated_html
+    assert "返回导聆摘要" in integrated_html
+    assert matched.status_code == 200
+    assert matched.json() == {
+        "matched": True,
+        "guide_id": "guide-1",
+        "guide": {"track": {}, "work": {}, "sections": []},
+    }
+    assert unknown.status_code == 404
+    assert callback_ids == ["album-1"]
+
+
+def test_catalogue_track_identity_is_private_and_fails_closed() -> None:
+    parsed = _parse_catalogue(
+        {
+            "albums": [
+                {
+                    "id": "album-1",
+                    "title": "Album",
+                    "artist": "Artist",
+                    "genre": "Classical",
+                    "year": 2024,
+                    "tracks": [
+                        {
+                            "title": "Track",
+                            "duration_seconds": 60,
+                            "release_track_id": " release-1 ",
+                            "relative_path": r"Records\First\01.flac",
+                        },
+                        {
+                            "title": "Unsafe release",
+                            "duration_seconds": 60,
+                            "release_track_id": "../release-2",
+                            "path": "../outside.flac",
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert len(parsed) == 1
+    assert parsed[0].tracks[0].release_track_id == "release-1"
+    assert parsed[0].tracks[0].relative_path == "Records/First/01.flac"
+    assert parsed[0].tracks[1].release_track_id == ""
+    assert parsed[0].tracks[1].relative_path == ""
+    assert parsed[0].as_public_dict()["tracks"] == [
+        {"title": "Track", "duration_seconds": 60},
+        {"title": "Unsafe release", "duration_seconds": 60},
+    ]
 
 
 def test_v110_guide_fallback_normalizes_chinese_act_and_caches_availability(
