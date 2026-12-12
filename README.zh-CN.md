@@ -31,7 +31,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 
 截图使用虚构的曲库、封面、歌词和音区。
 
-[发行版本](https://github.com/xqdwww/roon-companion/releases) · [1.3.0 更新记录](CHANGELOG.md#130--2026-12-06)
+[发行版本](https://github.com/xqdwww/roon-companion/releases) · [1.4.0 更新记录](CHANGELOG.md#140--2026-12-13)
 
 ---
 
@@ -91,12 +91,13 @@ cp config.example.json config.json
 
 ## 核心特性
 
-- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS 与严格 **ES2018** JavaScript，深浅两种主题共用单色 SVG 图标。WebSocket 与 HTTP 轮询按同一顺序更新播放状态，兼容目标为 **iPad mini 2 的 iOS 12.5.8 Safari**。
-- **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。主控台可查找和预览歌词、校准时间及恢复原词。可选 AI 翻译完成后两端自动刷新。独立副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
+- **零构建依赖、老旧 iPad 原生可用**：纯 HTML/CSS 与严格 **ES2018** JavaScript，深浅两种主题共用单色 SVG 图标。WebSocket 与 HTTP 轮询按同一顺序更新播放状态，兼容目标为 **iPad mini 2 的 iOS 12.5.8 Safari**。播放页、副屏和音乐厅共用触控音量滑块。
+- **双语滚动歌词与 OLED 黑胶副屏（`/display`）**：读取内嵌标签与 `.lrc` 文件（支持双语对译、`[offset:]` 偏移校正与异常内容过滤），按需回退公开歌词源。主控台可查找和预览歌词、校准时间及恢复原词。歌词和音频规格按录音版本匹配，曲目信息会显示可用的作曲者信息。曲库离线时，请重新连接后再编辑，系统不会排队写入。可选 AI 翻译完成后两端自动刷新。独立副屏内置黑胶转盘与动态唱臂、远距大字号预设、像素防烧屏位移、夜间护眼降亮、纯器乐聆听线索与待机时钟画框。
 - **统一设置中心（`⚙ 设置`）**：4 组运行时配置（**AI 接口**、**网络曲库**、**播放与外观**、**系统状态**）以 `0600` 原子写入 `state_dir/runtime_settings.json`，改完即时热生效；提供一键连通性测试、密钥脱敏、SSRF URL 校验与切换主机防密钥外泄保护。
 - **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。搜索结果显示时长，并兼容第三幕与 Act III 等幕次写法。
 - **红心同步与红心电台** — 伴侣读取 Roon 的 `最爱` 与 `Favorites` 歌单和标签，并导出 M3U8 供 Roon 扫描。将 `music_root` 和可选的 `music_zones` 配置为 Roon 监视的目录。红心电台每轮从一个分区轮换最多 60 首。在「我的」点击「同步红心」即可立即重新导入和导出。
 - **智能整专电台与 12 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、12 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`），写入带回退备份。播前最多预览 5 张专辑，可立即播放、排队或下一首播。无损书签仅接受所有已索引曲目均确认无损的发行。另有 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
+- **关灯以后** — 将 `lights_out_playlist` 指向自己的 UTF-8 M3U8 文件即可增加一个电台。每行填写一条相对于 `music_root` 的路径，可跨已配置的分区。电台列表与播放队列共用已索引且可用的曲目，按文件顺序播放。
 - **每日一碟导赏与听歌品味动向**：每日精选专辑与本地母带规格/演职员取证（`daily_album.py`）、近期听歌趋势与库外同脉络探索（`taste_analyzer.py`）、本周三条线索、路径沙箱隔离的随碟册预览，以及三步馆藏延伸漫游（`companion_features.py`）。
 - **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。馆藏可用性使用缓存，页面隐藏时暂停轮询，AI 离线时提供本地导聆。
 - **音区安全与稍后续听** — 全局和分设备音量上限覆盖实时调节与睡眠恢复。保存播放位置后可继续听；在「我的」查看伴侣红心、音乐厅计划与 Roon 歌单。
@@ -126,19 +127,20 @@ cp config.example.json config.json
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | 可选 AI 服务商预设、端点、密钥与模型（未配置时自动走本地规则） |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | 默认网络曲库平台、区服及打开方式（`web` 网页 / `app_uri` 客户端 App） |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | 内置列表 | 可选自定义在线电台 JSON 文件路径 |
+| `lights_out_playlist` | `ROON_LIGHTS_OUT_PLAYLIST` | `null` | 可选的「关灯以后」M3U8 歌单路径 |
 
 ### 局域网安全边界
 
 - 监听 `127.0.0.1` 时自动拦截非本机 `Host` 请求头（`403`）。
 - 监听 `0.0.0.0` 或局域网地址时默认 **安全拒止（fail closed）**，除非配置不少于 24 位的 `ROON_ACCESS_TOKEN`，或仅在受信任的家庭内网显式启用 `ROON_ALLOW_LAN_NO_AUTH=true`。
-- 启用 `ROON_ACCESS_TOKEN` 后，所有 `/api/*`、`/hall-app/api/*` 与 `/ws` 均需令牌鉴权，网页端仅存 `sessionStorage`。
+- 启用 `ROON_ACCESS_TOKEN` 后，所有 `/api/*`、`/hall-app/api/*` 与 `/ws` 均需令牌鉴权，主控页将令牌保存在标签页的 `sessionStorage`，浏览器禁用存储时仅保留在当前页面内存中。
 - 在局域网免鉴权模式下，AI 接口与敏感曲库凭据默认锁定不可通过网页修改（`403`），需配置令牌或显式开启 `ROON_ALLOW_LAN_SETTINGS_WRITE=true`。
 
 ---
 
 ## 可选古典导聆
 
-将 `CLASSICAL_GUIDES_STORE` 或 `classical_guides_store` 指向自己的 SQLite 导聆库。索引 `music_root` 后，匹配的录音会在播放页和专辑抽屉显示导聆，桌面展示屏会显示纯器乐聆听提示。启用音乐厅时，也可在其中查看导聆。播放对照版本需要匹配本地曲目并在 Roon 中确认唯一发行版本。
+将 `CLASSICAL_GUIDES_STORE` 或 `classical_guides_store` 指向自己的 SQLite 导聆库。索引 `music_root` 后，匹配的录音会在播放页和专辑抽屉显示导聆，桌面展示屏会显示纯器乐聆听提示。启用音乐厅时，也可在其中查看导聆。导聆库中有同一作品、同一乐章的其他录音时，对比卡会显示演奏者及可用的年份、时长。播放对照版本需要匹配本地曲目并在 Roon 中确认唯一发行版本。
 
 伴侣以只读方式打开 SQLite，安装包不包含导聆内容。数据库需要 `tracks(id, album_id, disc, track, details, base)` 和 `aliases(key, id)`，可选 `comparisons(id, payload)`、`file_manifest(relative_path, track_id)` 和 `track_keys(id, nas_id, release_track_id, path, local_relative_path)`。`base` 是含 `track`、`work` 和 `sections` 的 JSON 对象，录音时长存于 `details` JSON 对象，对照条目存于 `payload` JSON 数组。使用相对于 `music_root` 的 `path:` 别名或文件清单路径可跨设备匹配，文件清单保留文件名大小写。未配置路径或文件缺失时，功能自动停用。
 
@@ -150,6 +152,8 @@ cp config.example.json config.json
 roon-companion scan-hall /path/to/Classical --output ~/.local/state/roon-companion/hall_catalogue.json
 CONCERT_HALL_ENABLED=true CONCERT_CATALOGUE=~/.local/state/roon-companion/hall_catalogue.json roon-companion
 ```
+
+可选择 Roon 音区或「本机」，从整张专辑或指定曲目开始播放。本机播放需要浏览器支持相应的音频格式，且 `music_root` 必须与扫描目录一致。旧目录文件缺少相对路径时，请重新运行 `scan-hall`。启用令牌后，音频请求的 URL 会携带令牌，请勿分享。
 
 只读扫描 Roon 曲库中缺失的艺术家、作曲家与专辑图片：
 
@@ -183,6 +187,9 @@ src/roon_companion/
 └── static/
     ├── index.html          # 主控台（严守 ES2018，深浅双色，桌面/iPad/手机自适应）
     ├── display.html        # OLED 黑胶转盘与远距双语歌词副屏
+    ├── playback-state.js    # 播放状态、进度和音乐厅队列
+    ├── volume-controls.js   # 触控音量调节与请求合并
+    ├── active-guide.js      # 导聆与录音对比卡
     ├── assets.js            # 鉴权媒体地址和队列渲染辅助
     ├── lyric-timing.js      # 两端共用的同步歌词定位
     └── live_radio_stations.json

@@ -65,7 +65,7 @@ class Scripts(HTMLParser):
 def main():
     sources = []
     pages = [(name, (STATIC / name).read_text(encoding="utf-8")) for name in ("index.html", "display.html")]
-    pages += [("hall.py", _render_index()), ("hall.py with guides", _render_index(True))]
+    pages += [("hall.py", _render_index()), ("hall.py with guides", _render_index(True, local_audio=True))]
     for name, page in pages:
         parser = Scripts()
         parser.feed(page)
@@ -74,8 +74,9 @@ def main():
         if not parser.scripts:
             raise ValueError(f"No browser script in {name}")
         sources.append((name, "\n".join(parser.scripts), parser.handlers))
-    if not (STATIC / "active-guide.js").is_file():
-        raise ValueError("Missing packaged active-guide.js")
+    for asset in ("active-guide.js", "volume-controls.js"):
+        if not (STATIC / asset).is_file():
+            raise ValueError(f"Missing packaged {asset}")
     for path in sorted(STATIC.glob("*.js")):
         sources.append((path.name, path.read_text(encoding="utf-8"), []))
 

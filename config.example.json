@@ -6,6 +6,7 @@
   "state_dir": "~/.local/state/roon-companion",
   "music_root": null,
   "music_zones": [],
+  "lights_out_playlist": null,
   "default_zone": "",
   "max_volume": 80,
   "allow_lan_no_auth": false,

@@ -34,6 +34,7 @@
       '.active-guide p{white-space:pre-line}',
       '.active-guide section{border-top:1px solid var(--border);margin-top:1rem;padding-top:.8rem}',
       '.active-guide details{margin:.45rem 0}',
+      '.active-guide .recording-card{border:1px solid var(--border);border-radius:.7rem;padding:.65rem .8rem}',
       '.active-guide summary{cursor:pointer;font-weight:600}',
       '.active-guide article+article{margin-top:.85rem}',
       '.active-guide-credit{color:var(--muted);font-size:.88em;margin-top:.35rem}',
@@ -85,6 +86,7 @@
     if (!item.text && !item.label && !item.summary && !item.track_id) return;
     var collapsible = comparison && (item.track_id || item.label);
     var row = node(collapsible ? 'details' : 'article');
+    if (collapsible) row.className = 'recording-card';
     if (collapsible) row.appendChild(node('summary', item.label || label('对照版本', 'Comparison recording')));
     else if (item.label) row.appendChild(node('strong', item.label));
     if (item.summary) row.appendChild(node('p', item.summary));
@@ -105,6 +107,7 @@
     var title = work.title || track.movement;
     if (title && track.movement && title.indexOf(track.movement) < 0) title += ' · ' + track.movement;
     if (title) root.appendChild(node('h3', title));
+    if (work.composer) root.appendChild(node('p', work.composer, 'active-guide-credit'));
     if (track.subtitle) root.appendChild(node('p', track.subtitle, 'active-guide-credit'));
     (guide.sections || []).forEach(function (section) {
       if (!Object.prototype.hasOwnProperty.call(headings, section.kind)) return;
@@ -131,7 +134,10 @@
     container.appendChild(loading);
     try {
       var headers = {Accept: 'application/json'};
-      var token = sessionStorage.getItem('roonCompanionToken');
+      var token = '';
+      try {
+        token = typeof getAuthToken === 'function' ? getAuthToken() : sessionStorage.getItem('roonCompanionToken');
+      } catch (error) {}
       if (token) headers.Authorization = 'Bearer ' + token;
       var response = await fetch('/api/music-library/active/' + encodeURIComponent(guideId), {headers: headers});
       if (!response.ok) throw new Error('Guide unavailable');

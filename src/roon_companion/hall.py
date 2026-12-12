@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field, StrictStr
 
 from .companion_features import call_openai_compat, is_ai_enabled
@@ -152,6 +152,7 @@ class _Album:
 class _PlayRequest(BaseModel):
     album_id: StrictStr = Field(min_length=1)
     zone_id: StrictStr = Field(min_length=1)
+    start: int | None = Field(default=None, ge=0, strict=True)
 
 
 class _CompareRequest(BaseModel):
@@ -331,21 +332,20 @@ def _load_catalogue(catalogue_path: Path) -> tuple[_Album, ...]:
 def _local_guide(album: _Album, question: str = "") -> dict[str, object]:
     """Return a deterministic guide that remains useful without an AI provider."""
     tracks = [_normalize_chinese_act(track.title) for track in album.tracks if track.title]
-    opening = tracks[0] if tracks else "开头的主题"
-    if album.genre == "Jazz":
-        body = (
-            f"《{album.title}》由 {album.artist} 演绎，是一张爵士整作。"
-            f"先跟住节奏声部，再留意主奏从《{opening}》开始如何把旋律交给其他乐手回应。"
-        )
-    else:
-        body = (
-            f"《{album.title}》由 {album.artist} 演绎，是一部古典馆藏作品。"
-            f"先记住《{opening}》的主题和音色；主题再次出现时，比较速度、力度与句尾的呼吸。"
-        )
-    if len(tracks) > 1:
-        body += f" 全辑共 {len(tracks)} 首，建议按原顺序完整听完。"
-    if question.strip():
-        body += f" 针对你的问题「{question.strip()}」，可优先从上述主题的层次与音色变化入耳。"
+    year = f"（{album.year}）" if album.year else ""
+    body = f"{album.artist} · 《{album.title}》{year}"
+    if tracks:
+        body += f"。从《{tracks[0]}》开始"
+        if len(tracks) > 1:
+            body += f"，听到末曲《{tracks[-1]}》时，比较两首的开场节奏"
+        body += "。"
+        longest = max(album.tracks, key=lambda track: track.duration_seconds)
+        if longest.duration_seconds:
+            name = _normalize_chinese_act(longest.title)
+            body += f"《{name}》时长 {_format_mmss(longest.duration_seconds)}"
+            if len(tracks) > 1:
+                body += f"，全辑 {len(tracks)} 首共 {_format_mmss(album.total_seconds)}"
+            body += "。"
     return {
         "album_id": album.album_id,
         "title": album.title,
@@ -649,7 +649,7 @@ def scan_catalogue_dir(music_dir: Path, output_path: Path, default_genre: str = 
                             album_year = int(m.group(1))
             except Exception:
                 pass
-            tracks.append({"title": t_title, "duration_seconds": dur})
+            tracks.append({"title": t_title, "duration_seconds": dur, "relative_path": fp.relative_to(root).as_posix()})
 
         path_low = str(folder).lower()
         if "jazz" in path_low or "爵士" in str(folder):
@@ -781,10 +781,19 @@ def _build_compare_summary(
             parts.append(span + "。")
         if longest["id"] != shortest["id"] and longest["total_seconds"] > 0:
             parts.append(
-                f"时长上《{longest['title']}》最完整（{longest['duration_label']}），"
+                f"《{longest['title']}》时长较长（{longest['duration_label']}），"
                 f"《{shortest['title']}》更紧凑（{shortest['duration_label']}）。"
             )
-        parts.append("可先从两版的首轨对比音色、速度与声场重心。")
+        common = set.intersection(*({t.title for t in album.tracks if t.title} for album in selected))
+        if common:
+            title = next(t.title for t in selected[0].tracks if t.title in common)
+            examples = []
+            for album in selected:
+                matches = [t for t in album.tracks if t.title == title]
+                if len(matches) == 1 and matches[0].duration_seconds:
+                    examples.append(f"{album.artist} {_format_mmss(matches[0].duration_seconds)}")
+            if len(examples) > 1:
+                parts.append(f"同曲《{title}》可对照聆听，" + "、".join(examples) + "。")
         verdict = " ".join(parts)
 
     return {"items": rows, "verdict": verdict, "ai_used": ai_used}
@@ -896,10 +905,11 @@ def _build_dual_plans(
     return {"plans": plans, "ai_used": ai_used, "note": note}
 
 
-def _render_index(include_classical_guide: bool = False) -> str:
+def _render_index(include_classical_guide: bool = False, local_audio: bool = False) -> str:
     """Build the static ES2018 page; catalogue values arrive through JSON and DOM textContent."""
 
     page_title = html.escape("古典与爵士音乐厅")
+    local_option = '<option value="local">本机</option>' if local_audio else ""
     classical_guide_asset = (
         '<script src="/static/active-guide.js"></script>' if include_classical_guide else ""
     )
@@ -1002,12 +1012,14 @@ def _render_index(include_classical_guide: bool = False) -> str:
         }
 
         function playClassicalGuideTrack(guideId, action) {
-          var zoneId = classicalGuideZone();
+          var zoneId = zoneInput.value === "local" ? "" : zoneInput.value || classicalGuideZone();
           if (!zoneId) {
-            status.textContent = "请先填写音区 ID。";
+            status.textContent = "请先选择 Roon 音区。";
             zoneInput.focus();
             return;
           }
+          playback.clear();
+          var ticket = playback.revision();
           fetch("/api/music-library/companion/play_guide_track", {
             method: "POST",
             headers: authenticatedHeaders({ "Content-Type": "application/json" }),
@@ -1018,8 +1030,8 @@ def _render_index(include_classical_guide: bool = False) -> str:
                 if (!response.ok || !payload || !payload.ok) throw new Error("guide playback failed");
               });
             })
-            .then(function () { status.textContent = "已请求播放导聆曲目。"; })
-            .catch(function () { status.textContent = "导聆曲目播放未启动，请检查音区与 Roon 连接。"; });
+            .then(function () { if (ticket === playback.revision()) status.textContent = "已请求播放导聆曲目。"; })
+            .catch(function () { if (ticket === playback.revision()) status.textContent = "导聆曲目播放未启动，请检查音区与 Roon 连接。"; });
         }
 
         function inspectClassicalGuide(guideId, label) {
@@ -1212,6 +1224,8 @@ def _render_index(include_classical_guide: bool = False) -> str:
         padding: 0.75rem;
         font-size: 0.86rem;
       }}
+      .hall-track {{ padding: 4px 0; text-align:left; border:none; background:none; color:inherit; }}
+      .hall-track[aria-current="true"] {{ color:var(--gold); font-weight:700; }}
       #status {{ min-height: 1.3em; margin: 0 0 0.85rem; }}
       @supports not (gap: 1px) {{
         .toolbar {{ margin-left: -0.3rem; }}
@@ -1231,7 +1245,13 @@ def _render_index(include_classical_guide: bool = False) -> str:
         <a class="back-link" href="/">← 返回主控</a>
         <h1>{page_title}</h1>
       </div>
-      <label>音区 ID <input id="zone-id" name="zone" autocomplete="off" value=""></label>
+      <label>播放到 <select id="zone-id" name="zone"><option value="">选择音区</option>
+        {local_option}</select></label>
+      <div class="toolbar">
+        <button id="hall-pause" type="button" hidden>暂停 / 继续</button>
+        <input id="hall-volume" type="range" disabled aria-label="音量" style="touch-action:none;width:110px">
+        <output id="hall-level" for="hall-volume"></output>
+      </div>
     </header>
 
     <div class="toolbar">
@@ -1282,6 +1302,8 @@ def _render_index(include_classical_guide: bool = False) -> str:
     <button type="button" id="reset-filter" hidden>清除筛选</button>
     <ul id="albums" aria-label="馆藏专辑"></ul>
 
+    <script src="/static/playback-state.js"></script>
+    <script src="/static/volume-controls.js"></script>
     {classical_guide_asset}
     <script>
       (function () {{
@@ -1338,21 +1360,101 @@ def _render_index(include_classical_guide: bool = False) -> str:
           }}
         }});
 
-        var savedZone = sessionStorage.getItem("roonCompanionZone");
-        if (savedZone) {{
-          zoneInput.value = savedZone;
+        var fixedOptions = zoneInput.options.length;
+        var savedZone = "";
+        try {{ savedZone = sessionStorage.getItem("roonCompanionZone") || ""; }} catch (error) {{}}
+        if (savedZone === "local" && fixedOptions === 1) savedZone = "";
+        var pauseButton = document.querySelector("#hall-pause");
+        var localLevel = 100;
+        var rooms = [];
+        var guideRequest = 0;
+        function tabToken() {{
+          try {{ return sessionStorage.getItem("roonCompanionToken") || ""; }} catch (error) {{ return ""; }}
         }}
-        zoneInput.addEventListener("change", function () {{
-          sessionStorage.setItem("roonCompanionZone", zoneInput.value.trim());
-        }});
-
         function authenticatedHeaders(headers) {{
-          var token = sessionStorage.getItem("roonCompanionToken");
-          if (token) {{
-            headers.Authorization = "Bearer " + token;
-          }}
+          var token = tabToken();
+          if (token) headers.Authorization = "Bearer " + token;
           return headers;
         }}
+        function post(path, body) {{
+          return fetch(path, {{
+            method:"POST", headers: authenticatedHeaders({{ "Content-Type": "application/json" }}),
+            body:JSON.stringify(body)
+          }}).then(function(response) {{
+            if (!response.ok) throw new Error("Request failed");
+            return response.json();
+          }}).then(function(result) {{
+            if (!result.ok) throw new Error("Playback unavailable");
+            return result;
+          }});
+        }}
+        var hallVolume = createVolumeControls({{
+          slider: document.querySelector("#hall-volume"),
+          paint: function(value) {{
+            document.querySelector("#hall-level").textContent = value == null ? "" : String(value);
+          }},
+          send: function(id, value) {{
+            if (id !== "local") return post("/api/volume", {{output_id:id, value:value, method:"absolute"}});
+            localLevel = value;
+            var player = playback.audio();
+            if (player) player.volume = value / 100;
+            return Promise.resolve({{ok:true, volume:value}});
+          }},
+          onError: function() {{ status.textContent = "暂时无法调整音量。"; }}
+        }});
+        var probe = new Audio();
+        try {{ probe.volume = 0.5; }} catch (error) {{}}
+        var canSetLocalVolume = probe.volume === 0.5;
+        var playback = createHallPlayback({{
+          prepare: function(album, index) {{
+            var url = "./api/audio/" + index + "?album_id=" + encodeURIComponent(album.id);
+            var token = tabToken();
+            return token ? url + "&token=" + encodeURIComponent(token) : url;
+          }},
+          open: function(url) {{
+            var audio = new Audio(url);
+            if (canSetLocalVolume) audio.volume = localLevel / 100;
+            return audio;
+          }},
+          remote: function(zone, album, start) {{
+            return post("./api/play", {{zone_id:zone, album_id:album.id, start:start}});
+          }},
+          report: function(text) {{ status.textContent = text; }},
+          highlight: function(album, index) {{
+            Array.prototype.forEach.call(list.querySelectorAll(".hall-track"), function(button) {{
+              button.setAttribute("aria-current", String(!!album && button.album === album && button.index === index));
+            }});
+          }}
+        }});
+        function syncTarget() {{
+          var id = zoneInput.value;
+          var local = id === "local";
+          var zone = rooms.find(function(room) {{ return room.zone_id === id; }});
+          playback.select(id);
+          pauseButton.hidden = !local;
+          hallVolume.sync(local ? (canSetLocalVolume ? {{output_id:"local", volume:localLevel}} : null)
+                                : zone && zone.outputs && zone.outputs[0]);
+          return zone;
+        }}
+        function acceptHallStatus(ticket, data) {{
+          if (!canPollHallStatus() || ticket !== playback.revision() || !data || !data.zones) return;
+          rooms = data.zones;
+          var selected = zoneInput.value || savedZone;
+          if (!selected && rooms.length) selected = rooms[0].zone_id;
+          while (zoneInput.options.length > fixedOptions) zoneInput.remove(fixedOptions);
+          rooms.forEach(function(room) {{ zoneInput.add(new Option(room.name, room.zone_id)); }});
+          zoneInput.value = selected;
+          var zone = syncTarget();
+          if (selected && !zoneInput.value) status.textContent = "所选音区不可用，请重新选择。";
+          playback.observe(ticket, zone);
+        }}
+        zoneInput.addEventListener("change", function () {{
+          savedZone = zoneInput.value;
+          try {{ sessionStorage.setItem("roonCompanionZone", savedZone); }} catch (error) {{}}
+          syncTarget();
+        }});
+        if (savedZone === "local") {{ zoneInput.value = savedZone; syncTarget(); }}
+        pauseButton.addEventListener("click", playback.toggle);
 
         function canPollHallStatus() {{
           return !document.hidden && hallActive;
@@ -1360,6 +1462,7 @@ def _render_index(include_classical_guide: bool = False) -> str:
 
         function pollHallStatus() {{
           if (!canPollHallStatus() || statusRequestPending) return;
+          var ticket = playback.revision();
           statusRequestPending = true;
           fetch("./api/status", {{
             headers: authenticatedHeaders({{ "Accept": "application/json" }})
@@ -1368,6 +1471,7 @@ def _render_index(include_classical_guide: bool = False) -> str:
               if (!response.ok) throw new Error("hall status failed");
               return response.json();
             }})
+            .then(function (data) {{ acceptHallStatus(ticket, data); }})
             .catch(function () {{ return null; }})
             .then(function () {{ statusRequestPending = false; }});
         }}
@@ -1454,44 +1558,21 @@ def _render_index(include_classical_guide: bool = False) -> str:
           renderFiltered();
         }}
 
-        function requestPlayback(albumId, button) {{
-          var zoneId = zoneInput.value.trim();
-          if (!zoneId) {{
-            status.textContent = "请先填写音区 ID。";
+        function requestPlayback(albumId, button, start) {{
+          var album = allAlbums.find(function(row) {{ return row.id === albumId; }});
+          if (!zoneInput.value || !album) {{
+            status.textContent = "请选择播放输出。";
             zoneInput.focus();
             return;
           }}
-          if (button) {{
-            button.disabled = true;
-          }}
-          fetch("./api/play", {{
-            method: "POST",
-            headers: authenticatedHeaders({{ "Content-Type": "application/json" }}),
-            body: JSON.stringify({{ album_id: albumId, zone_id: zoneId }})
-          }})
-            .then(function (response) {{
-              return response.json().then(function (payload) {{
-                if (!response.ok || !payload.ok) {{
-                  throw new Error("playback failed");
-                }}
-              }});
-            }})
-            .then(function () {{
-              availabilityById[albumId] = true;
-              status.textContent = "已请求播放。";
-            }})
-            .catch(function () {{
-              availabilityById[albumId] = false;
-              status.textContent = "播放未启动，请检查音区与 Roon 连接。";
-            }})
-            .then(function () {{
-              if (button) {{
-                button.disabled = false;
-              }}
-            }});
+          if (button) button.disabled = true;
+          playback.play(album, start).then(function () {{
+            if (button) button.disabled = false;
+          }});
         }}
 
         function requestGuide(albumId) {{
+          var revision = ++guideRequest;
           guidePanel.classList.remove("hidden");
           guideTitle.textContent = "正在整理导聆…";
           guideCopy.textContent = "";
@@ -1506,10 +1587,12 @@ def _render_index(include_classical_guide: bool = False) -> str:
               return response.json();
             }})
             .then(function (data) {{
+              if (revision !== guideRequest) return;
               guideTitle.textContent = (data && data.title) || "导聆";
               guideCopy.textContent = (data && data.guide) || "暂无导聆。";
             }})
             .catch(function () {{
+              if (revision !== guideRequest) return;
               guideTitle.textContent = "导聆暂不可用";
               guideCopy.textContent = "请稍后重试。";
             }});
@@ -1571,9 +1654,16 @@ def _render_index(include_classical_guide: bool = False) -> str:
             top.appendChild(heading);
 
             var tracks = document.createElement("ul");
-            album.tracks.forEach(function (track) {{
+            album.tracks.forEach(function (track, index) {{
               var trackItem = document.createElement("li");
-              trackItem.textContent = normalizeActTitle(track.title) + " (" + track.duration_seconds + "s)";
+              var row = document.createElement("button");
+              row.type = "button";
+              row.className = "hall-track";
+              row.album = album;
+              row.index = index;
+              row.textContent = normalizeActTitle(track.title) + " · " + track.duration_seconds + "s";
+              row.addEventListener("click", function() {{ requestPlayback(album.id, row, index); }});
+              trackItem.appendChild(row);
               tracks.appendChild(trackItem);
             }});
             top.appendChild(tracks);
@@ -1798,6 +1888,7 @@ def _render_index(include_classical_guide: bool = False) -> str:
         }});
 
         document.querySelector("#close-guide").addEventListener("click", function () {{
+          guideRequest++;
           guidePanel.classList.add("hidden");
         }});
 
@@ -1838,6 +1929,8 @@ def create_hall_router(
     user_state_path: Path | None = None,
     play_release: Callable[[_Album, str], bool] | None = None,
     classical_guide_for_album: Callable[[_Album], dict] | None = None,
+    playback_status: Callable[[], list] | None = None,
+    play_from: Callable[[_Album, str, int], bool] | None = None,
 ) -> APIRouter:
     """Create the optional concert-hall API and native HTML view."""
 
@@ -1853,7 +1946,10 @@ def create_hall_router(
 
     @router.get("/", response_class=HTMLResponse)
     def hall_index() -> HTMLResponse:
-        return HTMLResponse(_render_index(classical_guide_for_album is not None))
+        local_audio = bool(config and config.music_root and any(
+            track.relative_path for album in albums for track in album.tracks
+        ))
+        return HTMLResponse(_render_index(classical_guide_for_album is not None, local_audio))
 
     @router.get("/api/catalogue")
     def get_catalogue(
@@ -1900,13 +1996,34 @@ def create_hall_router(
 
     @router.get("/api/status")
     def get_status() -> dict[str, object]:
-        return {"ok": True, "availability_cached": availability.cached_count()}
+        status = {"ok": True, "availability_cached": availability.cached_count()}
+        if playback_status:
+            status["zones"] = playback_status()
+        return status
+
+    @router.get("/api/audio/{index}")
+    def local_audio(index: int, album_id: str):
+        album = albums_by_id.get(album_id)
+        root = config.music_root if config else None
+        if root and album and 0 <= index < len(album.tracks):
+            relative = album.tracks[index].relative_path
+            root = root.resolve()
+            path = root / relative
+            if (relative and path.suffix.lower() in _AUDIO_EXTS and path.resolve() == path
+                    and path.is_relative_to(root) and path.is_file()):
+                return FileResponse(path)
+        raise HTTPException(404, "Recording unavailable")
 
     @router.post("/api/play")
     def play(request: _PlayRequest) -> dict[str, bool]:
         if request.album_id not in albums_by_id:
             raise HTTPException(status_code=404, detail="Unknown album")
-        if play_release is None:
+        album = albums_by_id[request.album_id]
+        if request.start is not None:
+            if request.start >= len(album.tracks) or play_from is None:
+                raise HTTPException(422, "Track unavailable")
+            ok = bool(play_from(album, request.zone_id, request.start))
+        elif play_release is None:
             ok = bool(play_album(request.album_id, request.zone_id))
         else:
             ok = bool(play_release(albums_by_id[request.album_id], request.zone_id))

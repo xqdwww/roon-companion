@@ -336,6 +336,53 @@ def group_album_search_results(results, library):
 
 
 class CompanionRoonSocket(RoonApiWebSocket):
+    def __init__(self, host):
+        super().__init__(host)
+        self._sending = threading.RLock()
+
+    def send_request(self, *args, **kwargs):
+        with self._sending:
+            return super().send_request(*args, **kwargs)
+
+    def on_close(self, *args):
+        with self._sending:
+            return super().on_close(*args)
+
+    def subscribe(self, service, endpoint, callback, opt_data=None):
+        with self._sending:
+            if endpoint != "queue" or not (opt_data and opt_data.get("zone_or_output_id")):
+                return super().subscribe(service, endpoint, callback, opt_data)
+            if not self.connected:
+                raise ConnectionError("Queue subscription requires a connected Core")
+            # roonapi normally installs the callback after send(), losing a fast first frame.
+            zone = opt_data["zone_or_output_id"]
+            self.forget_queue(zone)
+            request = self._requestid
+            key = self._subkey
+            self._subkey += 1
+            self._subscriptions[request] = dict(
+                service=service, endpoint=endpoint, callback=callback, request_id=request, subkey=key, zone=zone,
+            )
+            try:
+                sent = self.send_request(service + "/subscribe_queue", {
+                    **opt_data, "subscription_key": key, "max_item_count": 100,
+                })
+                if sent != request:
+                    raise ConnectionError("Queue subscription interrupted")
+            except Exception:
+                self._subscriptions.pop(request, None)
+                raise
+            finally:
+                self._results.pop(request, None)
+
+    def forget_queue(self, zone):
+        with self._sending:
+            for request, item in list(self._subscriptions.items()):
+                if item.get("zone") == zone and item.get("endpoint") == "queue":
+                    del self._subscriptions[request]
+                    if self.connected:
+                        self.send_request(item["service"] + "/unsubscribe_queue", {"subscription_key": item["subkey"]})
+
     def on_message(self, socket, message=None):
         frame = socket if message is None else message
         if isinstance(frame, str):
@@ -357,6 +404,14 @@ class CompanionRoonSocket(RoonApiWebSocket):
 
 
 class CompanionRoonApi(RoonApi):
+    def _on_state_change(self, msg):
+        super()._on_state_change(msg)
+        # roonapi removes zones from its map without notifying subscribers.
+        if isinstance(msg, dict) and (removed := msg.get("zones_removed")):
+            for callback, events, ids in self._state_callbacks:
+                if (not events or "zones_removed" in events) and (not ids or set(ids).intersection(removed)):
+                    callback("zones_removed", removed)
+
     def _server_setup(self, host, port):
         self._host, self._port = host, port
         self.__dict__.setdefault("_state_callbacks", [])
@@ -400,7 +455,7 @@ class RoonBridge:
         self._closed = False
         self.error = "尚未配置 Roon Core"
         self.lock = threading.RLock()
-        self._browse_lock = threading.Lock()
+        self._browse_lock = threading.RLock()
         self._last_album_tracks = None
         self._stop_ev = threading.Event()
         self._scheduler_started = False
@@ -415,7 +470,7 @@ class RoonBridge:
 
         # Live runtime state
         self.queues: dict[str, list[dict]] = {}
-        self._subscribed_queue_zones: set[str] = set()
+        self._subscribed_queue_zones: dict[str, object] = {}
         self._queue_socket = None
         self.lyrics_cache: dict[tuple[str, str, str], dict] = {}
         self._live_seek: dict[str, tuple[str, float, float, bool]] = {}
@@ -445,8 +500,8 @@ class RoonBridge:
         self.playlist_random_start = (
             bool(db.get_setting("playlist_random_start", True)) if db else True
         )
-        self._pl_rand_guard: dict[str, tuple] = {}
-        self._pl_auto_shuffled: dict[str, str] = {}
+        self._queue_generation: dict[str, int] = {}
+        self._finite_zones: set[str] = set()
         self.radio_mgr = None
         self.smart_radio = None
         self.max_vol_guard: dict[str, int] = (
@@ -523,6 +578,7 @@ class RoonBridge:
                 self._save_token_secure(api.token)
             if hasattr(api, "register_state_callback"):
                 self._subscribed_queue_zones.clear()
+                self.queues.clear()
                 api.register_state_callback(self._on_roon_state)
                 self._subscribe_queues()
                 threading.Thread(
@@ -565,29 +621,48 @@ class RoonBridge:
 
     # --- Queue & Live State Callbacks ---
     def _subscribe_queues(self) -> None:
-        if not self.api or not hasattr(self.api, "register_queue_callback"):
+        api = self.api
+        active = set(api.zones or {}) if api else set()
+        socket = getattr(api, "_roonsocket", None)
+        with self.lock:
+            if self._queue_socket is not socket:
+                self._queue_socket = socket
+                self._subscribed_queue_zones.clear()
+                self.queues.clear()
+            removed = (self.queues.keys() | self._subscribed_queue_zones.keys()) - active
+            for zid in removed:
+                self._subscribed_queue_zones.pop(zid, None)
+                self.queues.pop(zid, None)
+                self._finite_zones.discard(zid)
+                self._queue_generation[zid] = self._queue_generation.get(zid, 0) + 1
+        if isinstance(socket, CompanionRoonSocket):
+            for zid in removed:
+                socket.forget_queue(zid)
+        if not hasattr(api, "register_queue_callback"):
             return
-        socket = getattr(self.api, "_roonsocket", None)
-        if socket is not self._queue_socket:
-            self._queue_socket = socket
-            self._subscribed_queue_zones.clear()
-        active_zones = set(self.api.zones or {})
-        self._subscribed_queue_zones.intersection_update(active_zones)
-        for zid in active_zones:
-            if zid in self._subscribed_queue_zones:
-                continue
+        for zid in active:
+            with self.lock:
+                if zid in self._subscribed_queue_zones:
+                    continue
+                token = self._subscribed_queue_zones[zid] = object()
+
+            def receive(items, zone=zid, subscription=token):
+                if api is self.api and socket is getattr(api, "_roonsocket", None):
+                    self._on_queue_update(zone, items, subscription)
+
             try:
-                self.api.register_queue_callback(
-                    lambda items, z=zid: self._on_queue_update(z, items), zid
-                )
-                self._subscribed_queue_zones.add(zid)
+                if api.register_queue_callback(receive, zid) is False:
+                    raise ConnectionError("Queue subscription rejected")
             except Exception:
-                pass
+                with self.lock:
+                    if self._subscribed_queue_zones.get(zid) is token:
+                        self._subscribed_queue_zones.pop(zid)
 
     def _format_queue_item(self, it: dict) -> dict:
         tl = it.get("three_line") or {}
         return {
             "queue_item_id": it.get("queue_item_id"),
+            **({"is_current": it["is_current"]} if "is_current" in it else {}),
             "title": nfc(tl.get("line1") or ""),
             "artist": nfc(tl.get("line2") or ""),
             "album": nfc(tl.get("line3") or ""),
@@ -595,30 +670,48 @@ class RoonBridge:
             "image_key": it.get("image_key") or "",
         }
 
-    def _on_queue_update(self, zid: str, msg) -> None:
-        if isinstance(msg, dict):
-            if "items" in msg:
-                raw_items = msg.get("items") or []
-                self.queues[zid] = [self._format_queue_item(it) for it in raw_items[:160]]
-            elif "changes" in msg:
-                cur = list(self.queues.get(zid, []))
-                for ch in msg.get("changes") or []:
-                    op = ch.get("operation")
-                    idx = int(ch.get("index", 0))
-                    if op == "remove":
-                        cnt = int(ch.get("count", 0))
-                        del cur[idx : idx + cnt]
-                    elif op == "insert":
-                        ins = [self._format_queue_item(it) for it in (ch.get("items") or [])]
-                        cur[idx:idx] = ins
-                self.queues[zid] = cur[:160]
-        elif isinstance(msg, list):
-            self.queues[zid] = [self._format_queue_item(it) for it in msg[:160]]
+    def _queue_snapshot(self, zid, message):
+        def items(rows):
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                raise ValueError("Invalid queue items")
+            return [self._format_queue_item(row) for row in rows]
+
+        if isinstance(message, list):
+            return items(message)
+        if not isinstance(message, dict) or not ("items" in message or "changes" in message):
+            raise ValueError("Expected a queue snapshot or changes")
+        current = items(message["items"]) if "items" in message else self.queues[zid].copy()
+        for change in message.get("changes", []):
+            offset = change["index"]
+            if type(offset) is not int or not 0 <= offset <= len(current):
+                raise ValueError("Invalid queue position")
+            if change["operation"] == "insert":
+                current[offset:offset] = items(change["items"])
+            elif change["operation"] == "remove":
+                count = change["count"]
+                if type(count) is not int or not 0 <= count <= len(current) - offset:
+                    raise ValueError("Invalid removal length")
+                del current[offset:offset + count]
+            else:
+                raise ValueError("Unknown queue change")
+        return current
+
+    def _on_queue_update(self, zid: str, msg, subscription=None) -> None:
+        with self.lock:
+            if subscription and self._subscribed_queue_zones.get(zid) is not subscription:
+                return
+            try:
+                # Apply deltas to the full subscription window, slice only for display.
+                self.queues[zid] = self._queue_snapshot(zid, msg)
+            except (KeyError, ValueError, TypeError, AttributeError):
+                # No trustworthy click targets until the next zone update resubscribes.
+                self.queues.pop(zid, None)
+                self._subscribed_queue_zones.pop(zid, None)
         self._check_playback_hooks()
         self._emit_state()
 
     def _on_roon_state(self, event, changed_ids) -> None:
-        if event in ("zones_added", "zones_changed"):
+        if event in ("zones_added", "zones_changed", "zones_removed"):
             self._subscribe_queues()
         now_ts = time.monotonic()
         with self.lock:
@@ -999,7 +1092,7 @@ class RoonBridge:
     @staticmethod
     def _lyrics_can_refresh(doc):
         return not doc.get("loading") and not doc.get("selection_revision") and (
-            not doc.get("lines") or "lrclib" in str(doc.get("source") or "").lower()
+            not doc.get("lines") or str(doc.get("source") or "").casefold() in {"lrclib", "netease"}
         )
 
     def clear_lyrics_cache(self):
@@ -1057,24 +1150,45 @@ class RoonBridge:
             return False
         from roonapi.constants import SERVICE_TRANSPORT
 
-        target = next((item for item in self.queues.get(zid, [])
-                       if item.get("queue_item_id") == int(queue_item_id)), None)
-        if target is None:
+        api = self.api
+        socket = getattr(api, "_roonsocket", None)
+        subscription = self._subscribed_queue_zones.get(zid)
+        before = self.queues.get(zid, [])
+        qid = int(queue_item_id)
+        target = next((row for row in before if row.get("queue_item_id") == qid), None)
+        if target is None or zid not in api.zones:
             return False
-        reply = self.api._request(
-            SERVICE_TRANSPORT + "/play_from_here",
-            {"zone_or_output_id": zid, "queue_item_id": int(queue_item_id)},
-        )
-        if reply and reply != "MOO/1 COMPLETE Success":
+        previous = api.zones[zid].get("now_playing") or {}
+        reply = api._request(SERVICE_TRANSPORT + "/play_from_here",
+                             {"zone_or_output_id": zid, "queue_item_id": qid})
+        if reply and not _confirmed(reply):
             return False
-        # Some Cores change the queue without returning a completion frame.
+
+        def matches(item, now):
+            current = self._format_queue_item(now)
+            return bool(current["title"] and item.get("title") == current["title"] and all(
+                not item.get(key) or not current[key] or item[key] == current[key]
+                for key in ("artist", "album", "length", "image_key")
+            ))
+
         for _ in range(8):
-            zone = self.api._get_zones().get(zid, {})
-            lines = (zone.get("now_playing") or {}).get("three_line") or {}
-            head = next(iter(self.queues.get(zid, [])), {})
-            if (zone.get("state") == "playing" and head.get("queue_item_id") == int(queue_item_id)
-                    and nfc(lines.get("line1") or "") == target["title"]):
-                return True
+            zone = api._get_zones().get(zid, {})
+            if (api is not self.api or zid not in api.zones or socket is not getattr(api, "_roonsocket", None)
+                    or self._subscribed_queue_zones.get(zid) is not subscription):
+                return False
+            current = zone.get("now_playing") or {}
+            queue = self.queues.get(zid)
+            if zone.get("state") == "playing":
+                if current.get("queue_item_id") is not None:
+                    if current["queue_item_id"] == qid:
+                        return True
+                elif queue is not None and matches(target, current):
+                    if queue and queue[0].get("queue_item_id") == qid and queue[0].get("is_current") is not False:
+                        return True
+                    if (_confirmed(reply) and not matches(target, previous)
+                            and all(row.get("queue_item_id") != qid for row in queue)
+                            and sum(matches(row, current) for row in before) == 1):
+                        return True
             time.sleep(0.12)
         return False
 
@@ -1244,7 +1358,7 @@ class RoonBridge:
                             items = [item for item in items if _track_variant(item) == track_variant]
                         hit = select_browse_item(
                             items, el, track=hierarchy == "albums" and idx > 0,
-                            partial=hierarchy != "albums",
+                            partial=hierarchy not in {"albums", "playlists"},
                         )
                 except BrowseAmbiguity as exc:
                     return False, BrowseFailure(str(exc), exc.versions if album else [])
@@ -1278,6 +1392,9 @@ class RoonBridge:
             )
             if not _confirmed(reply):
                 return False, "Roon did not confirm the playback action"
+            if action in {"Play Now", "Shuffle"}:
+                self._queue_generation[zid] = self._queue_generation.get(zid, 0) + 1
+                self._finite_zones.discard(zid)
             return True, "OK"
 
     def hall_release(self, title, artist, zone):
@@ -1442,6 +1559,52 @@ class RoonBridge:
             track_variant=track_variant,
             require_unique_release=require_unique_release,
         )
+
+    def _ordered_playback(self, zid):
+        zone = (self.api.zones or {}).get(zid) if self.api else None
+        if zone is None:
+            return False
+        return not (zone.get("settings") or {}).get("shuffle") or self.set_shuffle(zid, False)
+
+    def play_hall_album(self, zone, release):
+        zid = self.resolve_zone_id(zone)
+        with self._browse_lock:
+            if not zid or not self._ordered_playback(zid):
+                return False
+            ok, _ = self._browse_navigate_and_act(
+                zid, [release["title"]], hierarchy="albums", artist=release["subtitle"],
+                image_key=release["image_key"], release_key=release["release_key"], require_unique_release=True,
+            )
+            if ok:
+                self.album_radio.pop(zid, None)
+                self._finite_zones.add(zid)
+            return ok
+
+    def play_sequence(self, zone, tracks):
+        """Queue a finite selection in order. A newer Play Now owns the remaining queue."""
+        zid = self.resolve_zone_id(zone)
+        if not zid or not tracks:
+            return {"ok": False, "queued_count": 0, "message": "No playable selection"}
+        generation = self._queue_generation.get(zid, 0)
+        for index, row in enumerate(tracks):
+            with self._browse_lock:
+                if self._queue_generation.get(zid, 0) != generation:
+                    return {"ok": False, "queued_count": index, "message": "Selection changed"}
+                if index == 0 and not self._ordered_playback(zid):
+                    return {"ok": False, "queued_count": 0, "message": "Ordered playback unavailable"}
+                ok, message = self.play_track_in_album(
+                    zid, row["album"], row.get("play_track") or row["title"], "Queue" if index else "Play Now",
+                    artist=row.get("album_artist") or row.get("artist") or "",
+                    image_key=row.get("image_key", ""), release_key=row.get("release_key", ""),
+                    track_variant=row.get("track_variant", ""), require_unique_release=True,
+                )
+                if not ok:
+                    return {"ok": False, "queued_count": index, "message": str(message)}
+                if not index:
+                    generation = self._queue_generation.get(zid, 0)
+                    self.album_radio.pop(zid, None)
+                    self._finite_zones.add(zid)
+        return {"ok": True, "queued_count": len(tracks)}
 
     def play_work_tracks(
         self, zone_id: str, album_title: str, track_queries: list[str], action: str = "Play Now"
@@ -1730,7 +1893,6 @@ class RoonBridge:
         if not zid or not self.api:
             return False, "Roon 未连接"
         self.album_radio.pop(zid, None)
-        self._pl_auto_shuffled.pop(zid, None)
         with self._browse_lock:
             try:
                 self.api.browse_browse(
@@ -1833,6 +1995,8 @@ class RoonBridge:
                                         "zone_or_output_id": zid,
                                     }
                                 )
+                self._queue_generation[zid] = self._queue_generation.get(zid, 0) + 1
+                self._finite_zones.discard(zid)
                 self._emit_state()
                 return True, f"正在收听网络电台：{nfc(hit.get('title'))}"
             except Exception as exc:
@@ -2255,11 +2419,6 @@ class RoonBridge:
 
             self._track_play_time(zid, z, (title, artist, album, np.get("image_key")), np)
 
-            if self.playlist_random_start and z.get("state") == "playing" and title:
-                self._check_playlist_random_start(
-                    zid, z, title, album, float(np.get("seek_position") or 0), now
-                )
-
             st = self.sleep_timers.get(zid)
             if (
                 st
@@ -2274,14 +2433,16 @@ class RoonBridge:
                 except Exception:
                     pass
 
+            if zid not in self.queues or zid in self._finite_zones:
+                continue
             ar = self.album_radio.get(zid)
             if ar and ar.get("enabled") and z.get("state") == "playing":
                 q_items = self.queues.get(zid, [])
                 if len(q_items) <= 1 and (now - ar.get("last_auto_ts", 0)) > 60:
                     ar["last_auto_ts"] = now
                     threading.Thread(
-                        target=self.start_album_radio,
-                        args=(zid, ar["genres"], ar["label"], "Queue"),
+                        target=self._continue_album_radio,
+                        args=(zid, ar, self._queue_generation.get(zid, 0)),
                         daemon=True,
                     ).start()
             elif (
@@ -2298,105 +2459,22 @@ class RoonBridge:
                     self._auto_radio_last_ts[zid] = now
                     threading.Thread(
                         target=self._native_auto_continue,
-                        args=(zid, album, artist),
+                        args=(zid, album, artist, self._queue_generation.get(zid, 0)),
                         daemon=True,
                     ).start()
 
-    def _check_playlist_random_start(
-        self, zid: str, z: dict, cur_title: str, cur_album: str, seek_p: float, now: float
-    ) -> None:
-        if not self.radio_mgr or not getattr(self.radio_mgr, "playlist_signatures", None):
-            return
-        q_items = self.queues.get(zid, [])
-        if not q_items:
-            return
-        sigs = self.radio_mgr.playlist_signatures
-        q_albums_norm = [self._norm_cmp(it.get("album") or "") for it in q_items[:20]]
-        distinct_q_albs = {a for a in q_albums_norm[:12] if a}
+    def _continue_album_radio(self, zid, station, generation):
+        with self._browse_lock:
+            if self.album_radio.get(zid) is station and self._queue_generation.get(zid, 0) == generation:
+                self.start_album_radio(zid, station["genres"], station["label"], "Queue")
 
-        if zid in self._pl_auto_shuffled and len(distinct_q_albs) == 1 and len(q_items) <= 120:
-            if (z.get("settings") or {}).get("shuffle"):
-                try:
-                    self.api.shuffle(zid, False)
-                except Exception:
-                    pass
-            self._pl_auto_shuffled.pop(zid, None)
-            return
+    def _native_auto_continue(self, zid, current_album, current_artist, generation):
+        def enqueue(title):
+            with self._browse_lock:
+                if self._queue_generation.get(zid, 0) != generation or zid in self._finite_zones:
+                    return False, ""
+                return self.play_album_by_title(zid, title, action="Queue", keep_radio=True)
 
-        if seek_p > 5.0 or len(q_items) < 12:
-            return
-        cur_tn = self._norm_cmp(cur_title)
-        cur_an = self._norm_cmp(cur_album)
-        first_qid = q_items[0].get("queue_item_id")
-
-        matched_sig = None
-        for sig in sigs.values():
-            ft = sig.get("first_track") or ""
-            fa = sig.get("first_album") or ""
-            track1_hit = ft and cur_tn and (cur_tn == ft or ft in cur_tn or cur_tn in ft)
-            alb1_hit = fa and cur_an and (cur_an == fa or fa in cur_an or cur_an in fa)
-            if not (track1_hit or alb1_hit):
-                continue
-            if sig.get("strategy") == "full_albums":
-                sig_albs = set(sig.get("all_albums") or [])
-                all_q_albs = {self._norm_cmp(it.get("album") or "") for it in q_items}
-                if len(sig_albs & all_q_albs) >= 3 and alb1_hit:
-                    matched_sig = sig
-                    break
-            else:
-                head_a = sig.get("head_albums") or []
-                head_hits = sum(
-                    1
-                    for a, b in zip(q_albums_norm[:5], head_a[:5])
-                    if a and b and (a == b or a in b or b in a)
-                )
-                sig_albs = set(sig.get("all_albums") or [])
-                pool_hits = sum(1 for a in q_albums_norm[:12] if a and a in sig_albs)
-                if head_hits >= 3 or (track1_hit and alb1_hit and len(distinct_q_albs) >= 4 and pool_hits >= 6):
-                    matched_sig = sig
-                    break
-
-        if not matched_sig:
-            return
-        prev_g = self._pl_rand_guard.get(zid)
-        if prev_g and prev_g[1] == first_qid and (now - prev_g[2]) < 30.0:
-            return
-        self._pl_rand_guard[zid] = (matched_sig["id"], first_qid, now)
-
-        def _do_randomize(sig_copy: dict, items_copy: list[dict], already_shuffled: bool) -> None:
-            try:
-                if sig_copy.get("strategy") == "full_albums":
-                    if already_shuffled:
-                        self.api.shuffle(zid, False)
-                    alb_starts = []
-                    prev_a = None
-                    for idx, it in enumerate(items_copy):
-                        an = self._norm_cmp(it.get("album") or "")
-                        if an and an != prev_a:
-                            alb_starts.append((idx, it))
-                            prev_a = an
-                    if len(alb_starts) >= 2:
-                        _, chosen_it = random.choice(alb_starts[1:])
-                        qid = chosen_it.get("queue_item_id")
-                        if qid is not None:
-                            self.play_queue_item(zid, qid)
-                else:
-                    if not already_shuffled:
-                        self.api.shuffle(zid, True)
-                        self._pl_auto_shuffled[zid] = sig_copy["id"]
-                        time.sleep(0.45)
-                    else:
-                        self._pl_auto_shuffled[zid] = sig_copy["id"]
-                    self.api.playback_control(zid, "next")
-            except Exception:
-                pass
-
-        already_shuf = bool((z.get("settings") or {}).get("shuffle", False))
-        threading.Thread(
-            target=_do_randomize, args=(dict(matched_sig), list(q_items), already_shuf), daemon=True
-        ).start()
-
-    def _native_auto_continue(self, zid: str, current_album: str, current_artist: str = "") -> None:
         try:
             played = self._auto_radio_played.setdefault(zid, [])
             if current_album and current_album not in played:
@@ -2409,7 +2487,7 @@ class RoonBridge:
                     played.append(pick["title"])
                     if len(played) > 45:
                         del played[:-45]
-                    ok, _ = self.play_album_by_title(zid, pick["title"], action="Queue", keep_radio=True)
+                    ok, _ = enqueue(pick["title"])
                     if ok:
                         return
             pool = list(self.albums_cache)
@@ -2418,7 +2496,7 @@ class RoonBridge:
             fresh = [a for a in pool if a["title"] not in played and a["title"] != current_album] or pool
             pick = random.choice(fresh)
             played.append(pick["title"])
-            self.play_album_by_title(zid, pick["title"], action="Queue", keep_radio=True)
+            enqueue(pick["title"])
         except Exception:
             pass
 

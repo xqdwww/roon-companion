@@ -34,9 +34,29 @@ from .classical_guides import ClassicalGuideStore
 from .config import Config
 from .daily_album import GENRE_ZH
 from .file_transactions import atomic_json
-from .lyrics_db import norm_key, strip_track_prefix
+from .lyrics_db import _title_qualifiers, norm_key, same_recording_title, strip_track_prefix
 from .recording import match_display_track
 from .smart_radio import _norm
+
+
+def _composer_from_tags(tags):
+    if not tags:
+        return ""
+    names = []
+    for key in ("composer", "©wrt", "TCOM", "WM/Composer"):
+        value = tags.get(key)
+        if not value:
+            continue
+        values = getattr(value, "text", value)
+        id3v23 = key == "TCOM" and getattr(tags, "version", ())[:2] == (2, 3)
+        for part in values if isinstance(values, (tuple, list)) else [values]:
+            pieces = re.split(r"[;；\x00]|/" if id3v23 else r"[;；\x00]|\s+/\s+", str(part))
+            names.extend(name.strip() for name in pieces if name.strip())
+    return ", ".join(dict.fromkeys(names))
+
+
+_DISC = re.compile(r"\b(?:cd|disc|disk)\s*0*(\d+)\b", re.I)
+
 
 LOSSLESS_EXTS = {".flac", ".dsf", ".dff", ".wav", ".aiff", ".alac"}
 BOOKLET_EXTS = {".pdf", ".txt", ".md", ".jpg", ".jpeg", ".png"}
@@ -314,17 +334,30 @@ class CompanionFeaturesEngine:
 
     def _rank_track_rows(self, rows, title, artist, album, length, strict_classical):
         nt, na, nal = norm_key(strip_track_prefix(title)), norm_key(artist), norm_key(album)
+        disc = _DISC.search(album)
+        edition = _title_qualifiers(album)
         scored = []
         for row in rows:
             rn_t = norm_key(strip_track_prefix(row["title"]))
             rn_a, rn_al = norm_key(row["artist"]), norm_key(row["album"])
-            if nt and not (rn_t and (nt in rn_t or rn_t in nt)):
+            if nt and not same_recording_title(row["title"], title):
+                continue
+            if disc:
+                source_disc = _DISC.search(row["album"] or "") or _DISC.search(os.path.dirname(row["path"] or ""))
+                if source_disc and int(source_disc[1]) != int(disc[1]):
+                    continue
+            row_edition = _title_qualifiers(row["album"])
+            if edition and row_edition and edition != row_edition:
                 continue
             if strict_classical and nal and not (rn_al and (nal in rn_al or rn_al in nal)):
                 continue
             if not strict_classical and (not row["path"] or not os.path.isfile(row["path"])):
                 continue
-            score = (30 if nt == rn_t else 14) if nt else 0
+            score = 30 if nt == rn_t else 0
+            if disc and source_disc:
+                score += 60
+            if edition == row_edition:
+                score += 10
             if nal and rn_al:
                 score += 28 if nal == rn_al else 14 if nal in rn_al or rn_al in nal else 0
             if na and rn_a:
@@ -347,7 +380,7 @@ class CompanionFeaturesEngine:
             )
             if unique:
                 return next(row for row in tied if row["id"] == winner)
-        return None if strict_classical and len(tied) > 1 else scored[0][1]
+        return None if len(tied) > 1 else scored[0][1]
 
     def _find_nas_track_row(
         self, title: str, artist: str = "", album: str = "", length: float = 0.0,
@@ -361,7 +394,7 @@ class CompanionFeaturesEngine:
             rows = []
             if nt:
                 rows = con.execute(
-                    f"SELECT {fields} FROM tracks_index WHERE norm_title=? LIMIT 401", (nt,),
+                    f"SELECT {fields} FROM tracks_index WHERE norm_title IN (?, ?) ORDER BY norm_album=? DESC LIMIT 401", (nt, norm_key(title), nal),
                 ).fetchall()
                 if not rows and len(nt) >= 3:
                     rows = con.execute(
@@ -372,7 +405,7 @@ class CompanionFeaturesEngine:
                 rows = con.execute(
                     f"SELECT {fields} FROM tracks_index WHERE norm_album=? LIMIT 401", (nal,),
                 ).fetchall()
-        if strict_classical and (not nt or len(rows) > 400):
+        if len(rows) > 400 or (strict_classical and not nt):
             return None
         return self._rank_track_rows([dict(row) for row in rows], title, artist, album, length, strict_classical)
 
@@ -529,6 +562,7 @@ class CompanionFeaturesEngine:
         }
         try:
             mf = mutagen.File(fp)
+            info["composer"] = _composer_from_tags(getattr(mf, "tags", None))
             if mf is not None and getattr(mf, "info", None) is not None:
                 mi = mf.info
                 info["duration_sec"] = round(float(getattr(mi, "length", 0) or 0), 1)
@@ -560,13 +594,13 @@ class CompanionFeaturesEngine:
                 info["disc"] = str((m.get("discnumber") or [""])[0])
                 info["track_no"] = str((m.get("tracknumber") or [""])[0])
                 info["year"] = str((m.get("date") or m.get("year") or [""])[0])[:10]
-                info["composer"] = str((m.get("composer") or [""])[0])
+                info["composer"] = _composer_from_tags(m)
                 info["label"] = str(
                     (m.get("organization") or m.get("label") or m.get("publisher") or [""])[0]
                 )
                 info["genres"] = [str(g) for g in (m.get("genre") or [])]
                 info["comment"] = str((m.get("comment") or m.get("description") or [""])[0])[:300]
-            elif ext == ".m4a":
+            elif ext in {".m4a", ".mp4"}:
                 m = MP4(fp)
                 t = m.tags or {}
                 if t.get("disk"):
@@ -580,7 +614,7 @@ class CompanionFeaturesEngine:
                         f"{t0[0]}/{t0[1]}" if isinstance(t0, tuple) and t0[1] else str(t0[0] if isinstance(t0, tuple) else t0)
                     )
                 info["year"] = str((t.get("\xa9day") or [""])[0])[:10]
-                info["composer"] = str((t.get("\xa9wrt") or [""])[0])
+                info["composer"] = _composer_from_tags(t)
                 info["genres"] = [str(g) for g in (t.get("\xa9gen") or [])]
                 info["comment"] = str((t.get("\xa9cmt") or [""])[0])[:300]
             elif ext in (".mp3", ".dsf"):
@@ -588,7 +622,7 @@ class CompanionFeaturesEngine:
                 info["disc"] = str(t.get("TPOS") or "")
                 info["track_no"] = str(t.get("TRCK") or "")
                 info["year"] = str(t.get("TDRC") or t.get("TYER") or "")[:10]
-                info["composer"] = str(t.get("TCOM") or "")
+                info["composer"] = _composer_from_tags(t)
                 info["label"] = str(t.get("TPUB") or "")
                 if t.get("TCON"):
                     info["genres"] = [str(g) for g in getattr(t["TCON"], "text", [])]
@@ -745,7 +779,7 @@ class CompanionFeaturesEngine:
             "partition": zone,
             "year": (specs.get("year") if specs else "")
             or (str(prof.get("year")) if prof and prof.get("year") else ""),
-            "composer": (specs.get("composer") if specs else "") or (prof.get("composer") if prof else ""),
+            "composer": (specs or {}).get("composer") or (grounded or {}).get("composer") or (prof or {}).get("composer", ""),
             "label": specs.get("label") if specs else "",
             "genres": genres_zh,
             "file_specs": specs,

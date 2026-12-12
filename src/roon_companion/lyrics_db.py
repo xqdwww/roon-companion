@@ -16,7 +16,7 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 ZONES: list[str] = []
-AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".dsf", ".wav", ".alac", ".aac"}
+AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".dsf", ".wav", ".alac", ".aac", ".ogg", ".wma", ".mp4"}
 
 CORRUPT_LYR_RE = re.compile(
     r"<\?xml|<result\b|errcode=|errmsg=|<html\b|<!doctype|404\s+not\s+found|502\s+bad\s+gateway|"
@@ -42,6 +42,84 @@ def strip_track_prefix(title: str) -> str:
     s = str(title or "").strip()
     cleaned = re.sub(r"^\s*(?:[A-Za-z]\d{1,3}[.)-]?|\d{1,2}\s*-\s*\d{1,3}\.?|\d{1,3}\.)\s+", "", s).strip()
     return cleaned or s
+
+
+_VERSION_CHARS = str.maketrans("館現場錄麥陳製粵單帶臺灣華樂會闊聲", "馆现场录麦陈制粤单带台湾华乐会阔声")
+_LIVE = re.compile(r"\b(?:live|concert|unplugged)\b|现场|演唱会|音乐会|巡演|拉阔|武道馆")
+_VERSION = re.compile(r"\b(?:studio|acoustic|demo|remix|mix|version|take|edit|karaoke|instrumental)\b|混音|伴奏|录音室|版$")
+
+
+def _fold(value):
+    return unicodedata.normalize("NFKC", value or "").casefold().translate(T2S).translate(_VERSION_CHARS)
+
+
+def _title_qualifiers(title):
+    parts = set()
+    for group in re.findall(r"[(\[【]([^()\[\]【】]+)[)\]】]", _fold(title)):
+        for raw in re.split(r"[/|·]", group):
+            part = " ".join(raw.split())
+            if not part or re.fullmatch(r"(?:19|20)\d{2}年?", part):
+                continue
+            if re.search(r"remaster|重制|重塑母带", part) and not (
+                _LIVE.search(part) or re.search(r"\b(?:acoustic|remix|studio|demo|take)\b", part)
+            ):
+                continue
+            parts.add(part)
+    if any(_LIVE.search(part) for part in parts - {"live"}):
+        parts.discard("live")
+    return parts
+
+
+def _index_title_differs(index_title, requested_title):
+    """A shortened filename can omit a subtitle, but an explicit alternate take conflicts."""
+    if not index_title or not requested_title or index_title.strip().isdecimal():
+        return False
+    indexed, wanted = map(_title_qualifiers, (index_title, requested_title))
+    if indexed and wanted:
+        return indexed != wanted
+    return any(_VERSION.search(part) or _LIVE.search(part) for part in indexed)
+
+
+def _index_album_differs(index_album, index_norm_album, requested_album):
+    indexed = norm_key(_fold(index_album)) or norm_key(_fold(index_norm_album))
+    wanted = norm_key(_fold(requested_album))
+    return bool(indexed and wanted and indexed not in {"single", "单曲"}
+                and indexed not in wanted and wanted not in indexed)
+
+
+def same_recording_title(left, right):
+    return (norm_key(strip_track_prefix(left)) == norm_key(strip_track_prefix(right))
+            and _title_qualifiers(left) == _title_qualifiers(right))
+
+
+def _same_performance(title, album, other_title, other_album):
+    if not same_recording_title(title, other_title):
+        return False
+    if album and other_album:
+        return (norm_key(_fold(album)) == norm_key(_fold(other_album))
+                and _title_qualifiers(album) == _title_qualifiers(other_album))
+    # A generic live title needs the concert identity from both releases.
+    return not (_LIVE.search(_fold(f"{title} {album} {other_title} {other_album}"))
+                or _title_qualifiers(album) or _title_qualifiers(other_album))
+
+
+def _plain(document):
+    return {**document, "synced": False, "lines": [dict(line, t=None) for line in document["lines"]]}
+
+
+def audio_identity(path):
+    """Read tags independently of the filename-derived index. Missing fields stay empty."""
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix in {".mp3", ".dsf"}:
+        tags = ID3(path) if suffix == ".mp3" else DSF(path).tags or {}
+        return tuple(str(tags.get(key) or "") for key in ("TIT2", "TPE1", "TALB"))
+    if suffix in {".mp4", ".m4a"}:
+        tags = MP4(path).tags or {}
+        keys = ("©nam", "©ART", "©alb")
+    else:
+        tags = mutagen.File(path, easy=True) or {}
+        keys = ("title", "artist", "album")
+    return tuple(str((tags.get(key) or [""])[0]) for key in keys)
 
 
 def fmt_track_duration(sec) -> str:
@@ -174,7 +252,7 @@ def extract_lyrics_from_file(fp: str) -> str:
                 for k in ("lyrics", "unsyncedlyrics", "syncedlyrics"):
                     if m.get(k):
                         return str(m[k][0])
-            elif ext == ".m4a":
+            elif ext in {".m4a", ".mp4"}:
                 m = MP4(fp)
                 if m.tags and m.tags.get("\xa9lyr"):
                     return str(m.tags["\xa9lyr"][0])
@@ -936,9 +1014,13 @@ class CompanionDB:
         clean_t = re.sub(r"\([^)]*\)|\[[^\]]*\]|（[^）]*）", "", title).strip() or title
         clean_a = re.split(r"\s*[/,&、]\s*", artist or "")[0].strip()
         is_cjk = bool(re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", f"{title}{artist}"))
-        live_re = re.compile(r"演唱会|演唱會|音乐会|音樂會|拉阔|拉闊|live|concert|unplugged|现场|現場|巡演|武道馆|武道館", re.I)
-        nal_want = norm_key(album)
-        want_live = bool(live_re.search(f"{album} {title}"))
+        def rank(name, release):
+            return (not _same_performance(title, album, name, release),
+                    not same_recording_title(title, name), norm_key(album) != norm_key(release))
+
+        def result(doc, source, name, release):
+            doc["source"] = source
+            return doc if _same_performance(title, album, name, release) else _plain(doc)
 
         def _try_lrclib():
             try:
@@ -952,26 +1034,19 @@ class CompanionDB:
                     nt_want = norm_key(clean_t)
                     na_want = norm_key(clean_a)
                     def _lrc_rank(x):
-                        al_n = norm_key(x.get("albumName", ""))
-                        same_alb = bool(nal_want and al_n and (nal_want in al_n or al_n in nal_want))
-                        cand_live = bool(live_re.search(f"{x.get('albumName','')} {x.get('trackName','')}"))
-                        return (0 if same_alb else 1, 0 if (want_live == cand_live) else 1, 0 if x.get("syncedLyrics") else 1)
+                        return (*rank(x.get("trackName"), x.get("albumName")), not x.get("syncedLyrics"))
                     for it in sorted(r[:10], key=_lrc_rank):
                         tr_n = norm_key(it.get("trackName", ""))
                         ar_n = norm_key(it.get("artistName", ""))
-                        al_n = norm_key(it.get("albumName", ""))
-                        if nt_want and tr_n and (nt_want not in tr_n and tr_n not in nt_want):
+                        if tr_n != nt_want or _index_title_differs(it.get("trackName"), title):
                             continue
-                        if na_want and ar_n and (na_want not in ar_n and ar_n not in na_want):
+                        if na_want and na_want != ar_n:
                             continue
                         raw = it.get("syncedLyrics") or it.get("plainLyrics") or ""
                         if raw:
                             p = parse_lrc(raw)
                             if p["lines"] and not self._is_mismatched_lrc_content(p, title, artist):
-                                p["source"] = "LRCLIB在线补全"
-                                p["matched_same_album"] = bool(nal_want and al_n and (nal_want in al_n or al_n in nal_want))
-                                p["matched_live"] = bool(live_re.search(f"{it.get('albumName','')} {it.get('trackName','')}"))
-                                return p
+                                return result(p, "LRCLIB", it["trackName"], it.get("albumName"))
             except Exception:
                 pass
             return None
@@ -989,18 +1064,14 @@ class CompanionDB:
                 na_want = norm_key(clean_a)
                 songs = (r.get("result") or {}).get("songs") or []
                 def _ne_rank(sg):
-                    al_n = norm_key((sg.get("album") or {}).get("name", ""))
-                    same_alb = bool(nal_want and al_n and (nal_want in al_n or al_n in nal_want))
-                    cand_live = bool(live_re.search(f"{(sg.get('album') or {}).get('name','')} {sg.get('name','')}"))
-                    return (0 if same_alb else 1, 0 if (want_live == cand_live) else 1)
+                    return rank(sg.get("name"), (sg.get("album") or {}).get("name"))
                 for sg in sorted(songs, key=_ne_rank):
                     nt_c = norm_key(sg.get("name", ""))
                     al_raw = (sg.get("album") or {}).get("name", "")
-                    al_c = norm_key(al_raw)
                     s_arts = [norm_key(x.get("name", "")) for x in (sg.get("artists") or [])]
-                    if not nt_c or (nt_want not in nt_c and nt_c not in nt_want):
+                    if nt_c != nt_want or _index_title_differs(sg.get("name"), title):
                         continue
-                    if na_want and s_arts and not any(na_want in sa or sa in na_want for sa in s_arts if sa):
+                    if na_want and na_want not in s_arts:
                         continue
                     lr = requests.get(
                         "https://music.163.com/api/song/lyric",
@@ -1020,10 +1091,7 @@ class CompanionDB:
                                     tr = tmap.get(round(ln["t"], 1))
                                     if tr and not ln.get("trans") and tr != ln["text"]:
                                         ln["trans"] = tr
-                            p["source"] = "网易云在线补全"
-                            p["matched_same_album"] = bool(nal_want and al_c and (nal_want in al_c or al_c in nal_want))
-                            p["matched_live"] = bool(live_re.search(f"{al_raw} {sg.get('name','')}"))
-                            return p
+                            return result(p, "NetEase", sg["name"], al_raw)
             except Exception:
                 pass
             return None
@@ -1070,34 +1138,49 @@ class CompanionDB:
             ))
 
     def _find_original_lyrics(self, title: str, artist: str = "", album: str = ""):
-        nt = norm_key(title)
-        na = norm_key(artist)
-        nal = norm_key(album)
+        nt = norm_key(strip_track_prefix(title))
+        na, nal = norm_key(artist), norm_key(album)
         if not nt:
             return {"synced": False, "lines": [], "source": None}
         ck = self._lyrics_cache_key(title, artist, album)
         legacy = f"{nt}|{na}|{nal}"
 
-        # Fast SSD cache check (instant 0.2ms on 2nd/3rd replay & immune to NAS SMB lag!)
+        cached_online = None
+        # Earlier caches could point at a different take even with an exact cache key.
         try:
             query = "SELECT * FROM track_lyrics_cache WHERE cache_key=?"
             with self._lock, closing(self._conn()) as c, c:
                 crow = c.execute(query, (ck,)).fetchone()
                 old = c.execute(query, (legacy,)).fetchone() if crow is None else None
+                cached = crow or old
                 indexed = c.execute(
-                    "SELECT norm_title, norm_artist, norm_album FROM tracks_index WHERE path=?",
-                    (old["file_path"],),
-                ).fetchone() if old else None
+                    "SELECT title, norm_artist, album FROM tracks_index WHERE path=?",
+                    (cached["file_path"],),
+                ).fetchone() if cached and cached["file_path"] else None
+            if crow and not crow["file_path"] and crow["source"] in {"LRCLIB", "NetEase"}:
+                # Only use provider results produced by version-aware matching, after local files.
+                lines = json.loads(crow["lines_json"])
+                if lines:
+                    cached_online = {"synced": bool(crow["synced"]), "lines": lines, "source": crow["source"]}
+            verified = False
+            if indexed and "在线" not in (cached["source"] or ""):
+                # A stale index and a stale cache may agree with each other but not the file.
+                try:
+                    path = cached["file_path"]
+                    if abs(os.path.getmtime(path) - float(cached["file_mtime"] or 0)) <= 1.0:
+                        tagged, credit, release = audio_identity(path)
+                        verified = (
+                            (not na or (norm_key(credit) or indexed["norm_artist"]) == na)
+                            and _same_performance(title, album, tagged or indexed["title"], release or indexed["album"])
+                        )
+                except (OSError, mutagen.MutagenError, ValueError):
+                    pass
             if old:
                 path = old["file_path"]
-                verified = bool(indexed and tuple(indexed) == (nt, na, nal) and na and nal and path
-                                and "在线" not in (old["source"] or ""))
+                verified = bool(verified and na and nal)
                 if verified:
                     try:
-                        verified = (
-                            abs(os.path.getmtime(path) - float(old["file_mtime"] or 0)) <= 1.0
-                            and parse_lrc(extract_lyrics_from_file(path))["lines"] == json.loads(old["lines_json"])
-                        )
+                        verified = parse_lrc(extract_lyrics_from_file(path))["lines"] == json.loads(old["lines_json"])
                     except (OSError, ValueError):
                         verified = False
                 with self._lock, closing(self._conn()) as c, c:
@@ -1112,18 +1195,10 @@ class CompanionDB:
                              old["file_mtime"], old["updated_at"]),
                         )
                         crow = c.execute(query, (ck,)).fetchone()
-            if crow:
-                fp_c = crow["file_path"] or ""
-                stale = False
-                if fp_c:
-                    try:
-                        stale = abs(os.path.getmtime(fp_c) - float(crow["file_mtime"] or 0)) > 1.0
-                    except OSError:
-                        stale = True
-                if not stale:
-                    lines_loaded = json.loads(crow["lines_json"] or "[]")
-                    if lines_loaded:
-                        return {"synced": bool(crow["synced"]), "lines": lines_loaded, "source": crow["source"]}
+            if crow and verified:
+                lines_loaded = json.loads(crow["lines_json"] or "[]")
+                if lines_loaded:
+                    return {"synced": bool(crow["synced"]), "lines": lines_loaded, "source": crow["source"]}
         except Exception:
             pass
 
@@ -1132,7 +1207,7 @@ class CompanionDB:
                 return
             try:
                 mt = os.path.getmtime(fp_src) if (fp_src and os.path.isfile(fp_src)) else 0.0
-                with self._lock, self._conn() as c:
+                with self._lock, closing(self._conn()) as c, c:
                     c.execute(
                         """INSERT OR REPLACE INTO track_lyrics_cache
                            (cache_key, synced, source, lines_json, file_path, file_mtime, updated_at)
@@ -1150,88 +1225,56 @@ class CompanionDB:
             except Exception:
                 pass
 
-        candidates = []
-        album_fallback_rows = []
         with self._lock, closing(self._conn()) as c:
             rows = c.execute(
-                "SELECT path, norm_artist, norm_album FROM tracks_index WHERE norm_title=? LIMIT 20",
-                (nt,),
+                """SELECT path, title, artist, album FROM tracks_index
+                   WHERE norm_title IN (?, ?) ORDER BY norm_album=? DESC, norm_artist=? DESC""",
+                (nt, norm_key(title), nal, na),
             ).fetchall()
-            if not rows and len(nt) >= 2:
+            if not rows and nal:
                 rows = c.execute(
-                    "SELECT path, norm_artist, norm_album FROM tracks_index WHERE norm_title LIKE ? LIMIT 25",
-                    (f"%{nt}%",),
+                    "SELECT path, title, artist, album FROM tracks_index WHERE norm_album=? LIMIT 40",
+                    (nal,),
                 ).fetchall()
-            candidates = [dict(r) for r in rows]
-            # Fallback 1: search by album folder when filename differs from track tag (numeric/mojibake filenames!)
-            if not candidates and nal and len(nal) >= 2:
-                arows = c.execute(
-                    "SELECT path, norm_artist, norm_album, norm_title FROM tracks_index WHERE norm_album LIKE ? LIMIT 40",
-                    (f"%{nal}%",),
-                ).fetchall()
-                for r in arows:
-                    if nt in r["norm_title"] or r["norm_title"] in nt:
-                        candidates.append(dict(r))
-                if not candidates and arows:
-                    album_fallback_rows = [dict(r) for r in arows[:25]]
 
-        # Perform NAS audio file inspection strictly OUTSIDE the global DB lock!
-        if not candidates and album_fallback_rows:
-            for r in album_fallback_rows:
-                try:
-                    mf = mutagen.File(r["path"], easy=True)
-                    if mf and mf.get("title"):
-                        et = norm_key(str(mf["title"][0]))
-                        if et and (et == nt or nt in et or et in nt):
-                            candidates.append(r)
-                            break
-                except Exception:
-                    pass
+        def rank(row):
+            return (not same_recording_title(row["title"], title), norm_key(row["album"]) != nal,
+                    norm_key(row["artist"]) != na, _fold(row["title"]) != _fold(title))
 
-        LIVE_RE = re.compile(r"演唱会|演唱會|音乐会|音樂會|拉阔|拉闊|live|concert|unplugged|现场|現場|巡演|武道馆|武道館", re.I)
-        is_live_req = bool(LIVE_RE.search(f"{album} {title}"))
+        fallback = None
+        for row in sorted(rows, key=rank):
+            path = row["path"]
+            if not path or not os.path.isfile(path):
+                continue
+            try:
+                tagged, credit, release = audio_identity(path)
+            except (OSError, mutagen.MutagenError, ValueError):
+                tagged = credit = release = ""
+            actual = tagged or row["title"]
+            if norm_key(strip_track_prefix(actual)) != nt:
+                continue
+            if na and norm_key(credit or row["artist"]) != na:
+                continue
+            if _index_title_differs(actual, title):
+                continue
+            doc = parse_lrc(extract_lyrics_from_file(path))
+            if not doc["lines"]:
+                continue
+            doc["source"] = os.path.basename(path)
+            if _same_performance(title, album, actual, release or row["album"]):
+                _cache_valid_result(doc, path)
+                return doc
+            if fallback is None:
+                fallback = _plain(doc)
 
-        # Score best match by album + artist
-        def score(r):
-            s = 0
-            if nal and r["norm_album"] and (nal == r["norm_album"] or nal in r["norm_album"] or r["norm_album"] in nal):
-                s += 5
-            if na and r["norm_artist"] and (na == r["norm_artist"] or na in r["norm_artist"] or r["norm_artist"] in na):
-                s += 4
-            return s
-
-        candidates.sort(key=score, reverse=True)
-        for cand in candidates[:5]:
-            raw = extract_lyrics_from_file(cand["path"])
-            if raw:
-                parsed = parse_lrc(raw)
-                if parsed["lines"]:
-                    same_album = bool(nal and cand["norm_album"] and (nal == cand["norm_album"] or nal in cand["norm_album"] or cand["norm_album"] in nal))
-                    cand_is_live = bool(LIVE_RE.search(cand["path"]))
-                    # Never borrow studio timestamps onto a Live track (different intro/tempo -> guaranteed desync!)
-                    if is_live_req and not same_album and not cand_is_live and parsed["synced"]:
-                        parsed["synced"] = False
-                        for ln in parsed["lines"]:
-                            ln["t"] = None
-                        parsed["source"] = os.path.basename(cand["path"]) + " (现场纯词)"
-                    else:
-                        parsed["source"] = os.path.basename(cand["path"])
-                    _cache_valid_result(parsed, cand["path"])
-                    return parsed
-
-        # Fallback 2: live online lookup if local track had missing/corrupted/unmatched lyrics!
+        if cached_online:
+            return cached_online
         online = self._fetch_online_lyrics_fallback(title, artist, album)
         if online:
-            if is_live_req and online.get("synced") and not online.get("matched_same_album") and not online.get("matched_live"):
-                # Only strip studio timestamps when borrowing a non-live studio song onto a live track
-                online["synced"] = False
-                for ln in online["lines"]:
-                    ln["t"] = None
-                online["source"] = (online.get("source") or "在线") + " (现场纯词)"
-            online.pop("matched_same_album", None)
-            online.pop("matched_live", None)
-            _cache_valid_result(online, candidates[0]["path"] if candidates else "")
+            _cache_valid_result(online)
             return online
+        if fallback:
+            return fallback
         return {"synced": False, "lines": [], "source": None}
 
     def search_indexed_tracks(self, q: str, limit: int = 20):

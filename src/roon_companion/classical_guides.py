@@ -35,9 +35,21 @@ def _objects(value):
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _substantive(text):
+    return text and not re.fullmatch(
+        r"(?:暂无(?:导聆|评论|资料)|no (?:review|guide|notes)(?: available)?|"
+        r"(?:recorded |录于)?\d{4}(?:[./-]\d{1,2}){0,2}年?)[.。…]*", text, re.I,
+    )
+
+
 def _items(value):
     for item in _objects(value):
         out = _fields(item, "label", "summary", "text", "collection", "track_id")
+        for field in ("summary", "text"):
+            if not _substantive(out.get(field)):
+                out.pop(field, None)
+        if not out:
+            continue
         sources = [_fields(s, "title", "book_title", "author", "critic", "printed", "url")
                    for s in _objects(item.get("sources"))]
         if sources:
@@ -180,31 +192,104 @@ class ClassicalGuideStore:
                 for section in _objects(base.get("sections"))
             ],
         }
-        if comparisons and self._table(con, "comparisons"):
-            row = con.execute("SELECT payload FROM comparisons WHERE id=?", (track_id,)).fetchone()
-            entries = list(_items(json.loads(row[0]))) if row else []
-            if entries:
-                sections = guide["sections"]
-                section = next((s for s in sections if s.get("kind") == "recommendations"), None)
-                if section is None:
-                    section = {"kind": "recommendations", "items": [], "extension": []}
-                    sections.append(section)
-                known = {track_id, *(item.get("track_id") for item in section["items"])}
-                for entry in entries:
-                    other = entry.get("track_id")
-                    if not other or other in known:
-                        continue
-                    candidate = con.execute("SELECT base FROM tracks WHERE id=?", (other,)).fetchone()
-                    if candidate:
-                        original_work = base.get("work") or {}
-                        other_work = (json.loads(candidate[0]) or {}).get("work") or {}
-                        original_id = original_work.get("id") or base.get("work_id")
-                        other_id = other_work.get("id")
-                        if original_id and other_id and original_id != other_id:
-                            continue
-                        section["items"].append(entry)
-                        known.add(other)
+        if comparisons:
+            self._compare_recordings(con, track_id, base, guide)
         return guide
+
+    def _compare_recordings(self, con, track_id, base, guide):
+        sections = guide["sections"]
+        section = next((s for s in sections if s.get("kind") == "recommendations"), None)
+        entries = list(section["items"]) if section else []
+        if self._table(con, "comparisons"):
+            row = con.execute("SELECT payload FROM comparisons WHERE id=?", (track_id,)).fetchone()
+            if row:
+                try:
+                    entries.extend(_items(json.loads(row[0])))
+                except (TypeError, ValueError):
+                    pass
+
+        def work_key(data):
+            work = data.get("work") or {}
+            identifier = work.get("id") or data.get("work_id")
+            if identifier:
+                return ("id", str(identifier))
+            if _text(work.get("title")) and _text(work.get("composer")):
+                return (_key(work["composer"]), _key(work["title"]))
+            return None
+
+        def recording(data, details):
+            return _key(details.get("isrc") or data.get("isrc") or (data.get("track") or {}).get("isrc"))
+
+        current_work = work_key(base)
+        movement = _key(guide["track"].get("movement"))
+        # Look up peers by work, never by a common tempo marking alone.
+        if current_work and movement:
+            if current_work[0] == "id":
+                condition = "CAST(coalesce(json_extract(base,'$.work.id'), json_extract(base,'$.work_id')) AS TEXT)=?"
+                params = (current_work[1],)
+            else:
+                condition = "lower(json_extract(base,'$.work.title'))=?"
+                params = (current_work[1],)
+            for row in con.execute(
+                f"SELECT id FROM tracks WHERE json_valid(base) AND {condition} AND id<>? ORDER BY id LIMIT 120",
+                (*params, track_id),
+            ):
+                entries.append({"track_id": row[0]})
+        if not entries:
+            return
+        columns = {col[1] for col in con.execute("PRAGMA table_info(tracks)")}
+        fields = "base, details" if "details" in columns else "base, NULL"
+
+        def read(key):
+            row = con.execute(f"SELECT {fields} FROM tracks WHERE id=?", (key,)).fetchone()
+            if row:
+                try:
+                    data, details = json.loads(row[0]), json.loads(row[1] or "{}")
+                    if isinstance(data, dict) and isinstance(details, dict):
+                        return data, details
+                except (TypeError, ValueError):
+                    pass
+            return {}, {}
+
+        _, details = read(track_id)
+        codes = {recording(base, details)}
+        seen = {track_id}
+        cards = []
+        for entry in entries:
+            other = entry.get("track_id")
+            if not other or other in seen:
+                continue
+            seen.add(other)
+            data, details = read(other)
+            if not data or not current_work or work_key(data) != current_work:
+                continue
+            track = _fields(data.get("track"), "movement", "subtitle", "identity")
+            if not movement or _key(track.get("movement")) != movement:
+                continue
+            code = recording(data, details)
+            if code and code in codes:
+                continue
+            codes.add(code)
+            if not entry.get("label"):
+                credit = _text(details.get("performer")) or track.get("subtitle") or track.get("identity")
+                if not credit:
+                    continue
+                year = str(details.get("year") or "")
+                entry["label"] = " · ".join(filter(None, (credit, _text(details.get("orchestra")),
+                                                         year if year.isdecimal() else "")))
+                duration = int(_number(details.get("duration_sec") or details.get("duration")))
+                if duration:
+                    entry["summary"] = f"{track['movement']} · {duration // 60}:{duration % 60:02d}"
+                if con.execute("SELECT 1 FROM aliases WHERE id=? AND (key LIKE 'nas-%' OR key LIKE 'path:%')",
+                               (other,)).fetchone():
+                    entry["collection"] = "Playable"
+            cards.append(entry)
+            if len(cards) == 6:
+                break
+        if section:
+            section["items"] = cards
+        elif cards:
+            sections.append({"kind": "recommendations", "items": cards, "extension": []})
 
     def load_active_guide_payload(self, guide_id: str) -> dict | None:
         if not guide_id:
@@ -238,7 +323,8 @@ class ClassicalGuideStore:
                 source = next((s.get("title") or s.get("book_title") for s in item.get("sources", [])
                                if s.get("title") or s.get("book_title")), "")
                 return {"guide_id": guide_id, "cue": cue, "source_label": source or "古典导聆",
-                        "has_review": has_review, "work_title": guide["work"].get("title", "")}
+                        "has_review": has_review, "work_title": guide["work"].get("title", ""),
+                        "composer": guide["work"].get("composer", "")}
         return None
 
     def lookup_playable_meta(self, guide_id: str) -> dict | None:

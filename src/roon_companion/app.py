@@ -48,7 +48,7 @@ from .favorites import (
     relative_track,
 )
 from .file_transactions import edit_library_file
-from .lyric_editing import LyricConflict, LyricEditor
+from .lyric_editing import LibraryOffline, LyricConflict, LyricEditor
 from .lyrics_db import CompanionDB, norm_key
 from .music_catalog import (
     build_netease_desktop_orpheus_url,
@@ -58,7 +58,7 @@ from .music_catalog import (
     test_music_catalog,
 )
 from .radio_playlists import NATIVE_STATIONS, NativeRadioManager, publish_playlist
-from .recording import fill_track_durations
+from .recording import fill_track_durations, match_display_track
 from .settings_manager import SettingsManager, SettingsValidationError
 from .smart_radio import SmartRadioEngine
 from .taste_analyzer import TasteAnalyzerEngine
@@ -105,9 +105,11 @@ _ASSET_TOKEN_PREFIXES = (
     "/api/qr",
     "/api/daily_album/cover/",
     "/api/booklet/",
+    "/hall-app/api/audio/",
 )
 
 _NATIVE_STATION_STYLE = {
+    "lights_out": ("linear-gradient(135deg,#17223b,#525775)", "☾"),
     "favorites": ("linear-gradient(135deg,#8c1c42,#dc4a6e)", "♥"),
     "hits": ("linear-gradient(135deg,#7c2d12,#d97706)", "🔥"),
     "deep_cuts": ("linear-gradient(135deg,#1e3a5f,#0284c7)", "💎"),
@@ -397,6 +399,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             raise HTTPException(409, "zone_unavailable")
 
     radio_mgr = NativeRadioManager(db, player, music_root=music_root_str, state_dir=state_dir_str)
+    radio_mgr.lights_out_playlist = cfg.lights_out_playlist
     smart_radio = SmartRadioEngine(
         db, player, radio_mgr, music_root=music_root_str, state_dir=state_dir_str
     )
@@ -747,6 +750,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     def display():
         return FileResponse(STATIC / "display.html")
 
+    @app.get("/static/volume-controls.js", include_in_schema=False)
     @app.get("/static/active-guide.js", include_in_schema=False)
     @app.get("/static/assets.js", include_in_schema=False)
     @app.get("/static/lyric-timing.js", include_in_schema=False)
@@ -918,6 +922,10 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             player.publish_lyrics(identity, result, fill_only=True)
         return result
 
+    @app.exception_handler(LibraryOffline)
+    async def offline_library(request: Request, exc: LibraryOffline):
+        return JSONResponse({"error": "library_offline", "detail": str(exc)}, status_code=503)
+
     async def write_lyrics(track, operation, *args):
         if settings_mgr.settings_readonly or settings_mgr.lan_sensitive_locked:
             raise HTTPException(403, "Lyric edits are disabled for this connection")
@@ -926,6 +934,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             raise HTTPException(422, "A recording title is required")
         try:
             result = await asyncio.to_thread(operation, identity, track.selection_revision, *args)
+        except LibraryOffline:
+            raise
         except LyricConflict as exc:
             latest = await asyncio.to_thread(db.find_lyrics, *identity)
             if isinstance(player, RoonBridge):
@@ -967,6 +977,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 lyric_editor.search, (title, artist, album),
                 search_title or title or q, search_artist or artist, duration,
             )
+        except LibraryOffline:
+            raise
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
 
@@ -987,6 +999,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                                       track.recording_artist or track.artist, track.album),
                 track.title, track.artist, track.duration, assisted=True,
             )
+        except LibraryOffline:
+            raise
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
 
@@ -1148,8 +1162,20 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         stations_out = []
         favorites = db.list_favorites(limit=None)
         for s in NATIVE_STATIONS:
-            zone, path = radio_mgr.station_location(s)
-            cov, tcnt = _resolve_native_station_meta(path)
+            if s["id"] == "lights_out":
+                if not cfg.lights_out_playlist:
+                    continue
+                entries = radio_mgr.lights_out_entries()
+                zone, tcnt, cov = "multi", len(entries), ""
+                if entries:
+                    first = entries[0]
+                    covers = {a["image_key"] for a in _albums_cache() if a.get("image_key")
+                              and a.get("title") == first["album"] and a.get("subtitle") == first["artist"]}
+                    if len(covers) == 1:
+                        cov = f"/api/cover/{quote(covers.pop(), safe='')}?size=140"
+            else:
+                zone, path = radio_mgr.station_location(s)
+                cov, tcnt = _resolve_native_station_meta(path)
             if s["id"] == "favorites" and not cov:
                 image_key = next((f["image_key"] for f in favorites if f.get("image_key")), "")
                 cov = f"/api/cover/{quote(image_key, safe='')}?size=140" if image_key else ""
@@ -1179,6 +1205,24 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             "last_refresh": db.get_setting("last_m3u_refresh", None),
             "stations": stations_out,
         }
+
+    @app.get("/api/native_radio/lights_out/tracks")
+    def lights_out_tracks():
+        tracks = [{key: row[key] for key in ("title", "artist", "album", "zone")}
+                  for row in radio_mgr.lights_out_entries()]
+        return {"tracks": tracks, "track_count": len(tracks)}
+
+    def play_lights_out(zone):
+        require_zone(zone)
+        entries = radio_mgr.lights_out_entries()
+        if not entries or not hasattr(player, "play_sequence"):
+            return {"ok": False, "message": "Lights Out has no available recordings", "queued_count": 0}
+        return player.play_sequence(zone, entries)
+
+    @app.post("/api/native_radio/lights_out/play")
+    async def api_lights_out_play(req: Request):
+        body = await req.json() if await req.body() else {}
+        return await asyncio.to_thread(play_lights_out, body.get("zone_id"))
 
     @app.post("/api/native_radio/favorites/play")
     async def api_native_radio_favorites_play(req: Request):
@@ -1211,7 +1255,23 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         b = await req.json()
         require_zone(b.get("zone_id"))
         title = str(b.get("title") or "").strip().casefold()
-        if b.get("station_id") == "favorites" or title in {
+        station_id = b.get("station_id")
+        if station_id:
+            station = next((s for s in NATIVE_STATIONS if s["id"] == station_id), None)
+            if not station:
+                raise HTTPException(422, "Unknown station")
+            b["title"] = Path(station["filename"]).stem
+            title = b["title"].casefold()
+            if (station["strategy"] not in {"full_albums", "favorites", "lights_out"}
+                    and b.get("action", "Play Now") == "Play Now" and getattr(player, "playlist_random_start", False)):
+                b["action"] = "Shuffle"
+        if station_id == "lights_out" or (not station_id and cfg.lights_out_playlist and title in {
+            "lights out", "关灯以后", cfg.lights_out_playlist.stem.casefold(),
+        }):
+            if b.get("action", "Play Now") != "Play Now":
+                raise HTTPException(422, "Lights Out starts a new queue")
+            return await asyncio.to_thread(play_lights_out, b.get("zone_id"))
+        if station_id == "favorites" or title in {
             "favorites radio", "红心电台", Path(RADIO_FILENAME).stem.casefold(),
         }:
             return await asyncio.to_thread(
@@ -2397,6 +2457,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.post("/api/quick/{cmd}")
     def quick_cmd(cmd: str, zone: str = ""):
         require_zone(zone)
+        if cmd == "lights_out":
+            return play_lights_out(zone or None)
         if cmd in ("playpause", "play", "pause", "next", "previous", "prev", "stop"):
             act = "previous" if cmd == "prev" else cmd
             return {"ok": player.control(zone or "", act), "action": act}
@@ -2417,12 +2479,30 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         def hall_play(album, zone):
             require_zone(zone)
             release = player.hall_release(album.title, album.artist, zone)
-            if not release:
+            return bool(release and player.play_hall_album(zone, release))
+
+        def hall_status():
+            return [{key: zone.get(key) for key in ("zone_id", "name", "state", "now_playing", "outputs")}
+                    for zone in player.state().get("zones", [])]
+
+        def hall_play_from(album, zone, start):
+            require_zone(zone)
+            release = player.hall_release(album.title, album.artist, zone)
+            if not release or not release.get("release_key"):
                 return False
-            return player.play_album(
-                release["title"], zone, artist=release["subtitle"],
-                image_key=release["image_key"], release_key=release["release_key"],
-            )
+            identity = {"artist": release["subtitle"], "image_key": release["image_key"],
+                        "release_key": release["release_key"]}
+            try:
+                tracks = player.get_release_tracks(zone, release["title"], **identity)
+            except BrowseAmbiguity:
+                return False
+            selected = []
+            for index, track in enumerate(album.tracks[start:], start + 1):
+                match = match_display_track(f"{index}. {track.title}", tracks)
+                if not match or not match.get("track_variant"):
+                    return False
+                selected.append({**identity, **match, "album": release["title"]})
+            return player.play_sequence(zone, selected)["ok"]
 
         def hall_classical_guide(album):
             store = features.classical_guides
@@ -2450,6 +2530,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 settings_mgr=settings_mgr,
                 availability_checker=hall_check if isinstance(player, RoonBridge) else None,
                 play_release=hall_play if isinstance(player, RoonBridge) else None,
+                play_from=hall_play_from if isinstance(player, RoonBridge) else None,
+                playback_status=hall_status,
                 classical_guide_for_album=hall_classical_guide if cfg.classical_guides_store else None,
             )
         )

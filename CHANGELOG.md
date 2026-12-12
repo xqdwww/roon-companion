@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 · 2026-12-13
+
+- Match lyrics, timing edits and audio specs to the selected recording on multi-version albums. Show the composer in track info and explain how to reconnect an offline music library.
+- Resume without skipping a track. Play the selected queue row through the last item, clear unavailable rooms and keep the chosen release when replaying a track.
+- Play Concert Hall recordings in the browser or in Roon. Ignore late playback replies and compare performances of the same movement from your guide store.
+- Improve touch volume controls in Play, Display and Concert Hall. Keep iPad guides in place while lyrics load and handle blocked browser storage.
+- Refine station filters and start the exact playlist selected. Add an optional Lights Out station that plays your own M3U8 in order.
+
 ## 1.3.0 · 2026-12-06
 
 - Add optional classical listening guides from a local SQLite store. Read and compare recordings in Play, the album sheet, and Concert Hall. Use the active room to play a comparison when Roon can confirm the release and track.

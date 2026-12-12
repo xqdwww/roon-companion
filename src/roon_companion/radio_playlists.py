@@ -5,12 +5,14 @@ import re
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from threading import Lock
 
 from .favorites import RADIO_FILENAME, favorite_paths, library_partitions, relative_track
 from .file_transactions import atomic_json, edit_library_file
 from .lyrics_db import T2S, norm_key
+from .smart_radio import LIVE_PAT, classify_radio_tracks, usable_radio_title
 
 STREAM_AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".wav", ".alac", ".aac", ".aiff", ".ogg"}
 
@@ -171,10 +173,17 @@ NATIVE_STATIONS = [
         "fresh_boost": True,
         "desc": "影视与游戏原声精选（每周防重复轮换）",
     },
+    {
+        "id": "lights_out",
+        "filename": "Lights Out.m3u8",
+        "zone": "multi",
+        "strategy": "lights_out",
+        "genres": None,
+        "desc": "按自选歌单顺序跨分区播放",
+    },
 ]
 
 BEST_PAT = re.compile(r"\b(?:best|greatest|hits|essentials?|anthology|collection|ultimate|singles|platinum|gold|classic)\b|精选|金曲|全纪录|全记录|珍藏|精选集|精選", re.I)
-LIVE_PAT = re.compile(r"\b(?:live|concert|unplugged|mtv|in\s+concert|tour|symphony\s+live|neujahrskonzert|new\s+year'?s\s+concert)\b|演唱会|演唱會|音乐会|音樂會|现场|現場|巡回", re.I)
 NEW_DAYS_SEC = 45 * 86400
 
 
@@ -202,6 +211,7 @@ class NativeRadioManager:
     def __init__(self, db, bridge, music_root: str = "", state_dir: str = ""):
         self.db = db
         self.bridge = bridge
+        self.lights_out_playlist = getattr(getattr(bridge, "config", None), "lights_out_playlist", None)
         self.music_root = str(music_root or getattr(db, "music_root", "") or "")
         self.state_dir = str(state_dir or os.path.dirname(db.db_path))
         data_dir = os.path.dirname(db.db_path)
@@ -321,15 +331,17 @@ class NativeRadioManager:
                 return gs
         return []
 
-    def _load_zone_albums_from_sqlite(self, zone_name: str, with_mtime: bool = False):
+    def _load_zone_albums_from_sqlite(self, zone_name: str, with_mtime: bool = False, tracks=None):
         """Instant album grouping from local SQLite tracks_index."""
         with self.db._lock, self.db._conn() as c:
             rows = c.execute(
-                "SELECT album, artist, path FROM tracks_index WHERE genre=?",
+                "SELECT album, artist, path, title FROM tracks_index WHERE genre=?",
                 (zone_name,),
             ).fetchall()
         album_map = {}
         for r in rows:
+            if not usable_radio_title(r["title"]):
+                continue
             fp = r["path"]
             dp = os.path.dirname(fp)
             base = os.path.basename(dp)
@@ -352,6 +364,9 @@ class NativeRadioManager:
                 }
                 album_map[alb_dir] = entry
             entry["files"].append(fp)
+            if tracks is not None:
+                tracks[fp] = {"zone": zone_name, "alb_dir": alb_dir, "title": r["title"],
+                              "artist": r["artist"], "album": r["album"]}
 
         out = list(album_map.values())
         for a in out:
@@ -497,6 +512,35 @@ class NativeRadioManager:
             specialty = aliases["Classical"] | aliases["Jazz"] | aliases["Soundtrack"]
             return next((z for z in partitions if z.casefold() not in specialty), "")
         return ""
+
+    def lights_out_entries(self):
+        """One ordered, read-only M3U8 across watched partitions, with no public file paths."""
+        playlist = self.lights_out_playlist
+        partitions = self.library_partitions()
+        if not playlist or not partitions:
+            return []
+        try:
+            lines = playlist.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeError):
+            return []
+        entries = []
+        with closing(self.db._conn()) as conn:
+            for line in lines:
+                name = line.strip()
+                if not name or name.startswith("#") or Path(name).is_absolute() or ".." in Path(name).parts:
+                    continue
+                path = Path(self.music_root).resolve() / name
+                if path.suffix.lower() not in STREAM_AUDIO_EXTS:
+                    continue
+                if not any(relative_track(path, root) for root in partitions.values()):
+                    continue
+                row = conn.execute(
+                    "SELECT path, title, artist, album, genre AS zone FROM tracks_index WHERE path=?",
+                    (str(path),),
+                ).fetchone()
+                if row and row["album"] and usable_radio_title(row["title"]):
+                    entries.append(dict(row))
+        return entries
 
     def station_location(self, station: dict) -> tuple[str, Path | None]:
         partitions = self.library_partitions()
@@ -686,9 +730,11 @@ class NativeRadioManager:
 
         partitions = self.library_partitions()
         main_zone = self._zone_for_station({"zone": "Library"}, partitions)
-        zone_cache = {}
-        for z in partitions:
-            zone_cache[z] = self._load_zone_albums_from_sqlite(z, with_mtime=True)
+        track_scores = {}
+        zone_cache = {
+            z: self._load_zone_albums_from_sqlite(z, with_mtime=True, tracks=track_scores)
+            for z in partitions
+        }
 
         now = time.time()
         stats = self.db.get_stats()
@@ -701,12 +747,21 @@ class NativeRadioManager:
                 artist_alb_cnt[a["norm_artist"]] = artist_alb_cnt.get(a["norm_artist"], 0) + 1
 
         profiles_by_dir = self._load_profiles_by_dir()
-        track_scores = {}
-        if os.path.isfile(self.scores_path):
-            try:
-                track_scores = json.load(open(self.scores_path, encoding="utf-8"))
-            except Exception:
-                track_scores = {}
+        # Scores are optional. Match them to the current index before applying station filters.
+        try:
+            with open(self.scores_path, encoding="utf-8") as stream:
+                scores = json.load(stream)
+        except (OSError, ValueError):
+            scores = {}
+        for fp, track in track_scores.items():
+            saved = scores.get(fp) if isinstance(scores, dict) else None
+            if isinstance(saved, dict):
+                track = track_scores[fp] = {**saved, **track}
+            track["norm_artist"] = _norm(track["artist"])
+            track["norm_title"] = _norm(track["title"])
+            genres = self.album_to_genres.get(_norm(track["album"]))
+            if genres and not track.get("genres"):
+                track["genres"] = genres
         album_first_seen = {}
         if os.path.isfile(self.first_seen_path):
             try:
@@ -783,11 +838,9 @@ class NativeRadioManager:
                     song_keys.add(sk)
             return chosen
 
-        # Build quick path -> (norm_title, norm_album) map for playlist auto-random-start signatures
-        path_meta = {}
-        with self.db._lock, self.db._conn() as c:
-            for r in c.execute("SELECT path, title, album FROM tracks_index").fetchall():
-                path_meta[r["path"]] = (_norm(r["title"] or ""), _norm(r["album"] or ""))
+        classify_radio_tracks(track_scores, profiles_by_dir)
+        for row in track_scores.values():
+            row["is_live"] = bool(LIVE_PAT.search(f"{row['title']} {row['album']}"))
 
         summary = []
         try:
@@ -797,10 +850,14 @@ class NativeRadioManager:
         except (OSError, ValueError):
             return {"ok": False, "error": "Favorites playlist could not be saved", "stations": summary}
 
-        new_sigs = dict(self.playlist_signatures)
         new_history = dict(self.rotation_history)
         for st in NATIVE_STATIONS[1:]:
             sid = st["id"]
+            if sid == "lights_out":
+                entries = self.lights_out_entries()
+                if entries:
+                    summary.append({"id": sid, "name": "Lights Out", "zone": "multi", "tracks": len(entries)})
+                continue
             z = self._zone_for_station(st, partitions)
             if not z:
                 continue
@@ -816,7 +873,7 @@ class NativeRadioManager:
             max_art = st.get("max_per_artist", 2)
             max_alb = st.get("max_per_album", 2)
 
-            if strat == "hits" and track_scores:
+            if strat == "hits":
                 # Balanced 1/3 Western + 1/3 Chinese/Canto + 1/3 Japanese Hall of Fame Anthems (all genres!)
                 # STRICT SIGNATURE-HIT GATE: MUST be artist's real Top 10 online (best_rank <= 10) AND Top 5 owned song!
                 mf_scores = [
@@ -849,13 +906,13 @@ class NativeRadioManager:
                 chosen_files = picked
                 random.shuffle(chosen_files)
 
-            elif strat == "deep_cuts" and track_scores:
+            elif strat == "deep_cuts":
                 # 70% Verified Indie/Boutique Artists (45 tracks) + 30% Online-Verified Major-Artist Deep Cuts (20 tracks, <500 comments!)
                 indie_pool = [(fp, m) for fp, m in track_scores.items()
-                              if m.get("zone") == z and not m.get("is_junk")
+                              if m.get("zone") == z and not m.get("is_junk") and not m.get("is_garbled")
                               and m.get("gem_tier") == "indie" and float(m.get("gem_score") or 0) >= 60.0]
                 deep_pool = [(fp, m) for fp, m in track_scores.items()
-                             if m.get("zone") == z and not m.get("is_junk")
+                             if m.get("zone") == z and not m.get("is_junk") and not m.get("is_garbled")
                              and m.get("gem_tier") == "deep_cut" and float(m.get("gem_score") or 0) >= 60.0]
                 picked = []
                 # 1) 70% Indie/Niche Gems (45 tracks: en 23 + zh 11 + ja 11, fallback respects max_per_artist/album!)
@@ -925,7 +982,7 @@ class NativeRadioManager:
                         if not (track_scores.get(f) or {}).get("is_junk")
                         and not (track_scores.get(f) or {}).get("is_garbled")
                     ]
-                    fs = clean_fs or list(a["files"])
+                    fs = clean_fs
                     fs.sort(key=lambda f: -float((track_scores.get(f) or {}).get("fame_score") or 0))
                     take = []
                     for pass_cd in (False, True):
@@ -943,12 +1000,12 @@ class NativeRadioManager:
                                 seen_new_songs.add(sk)
                     chosen_files.extend(take)
 
-            elif strat == "live" and track_scores:
+            elif strat == "live":
                 live_pool = [
                     (fp, m) for fp, m in track_scores.items()
                     if m.get("zone") == z and m.get("is_live")
                     and not m.get("is_junk") and not m.get("is_garbled")
-                    and float(m.get("live_score") or 0) >= 58.0
+                    and (m.get("live_score") is None or float(m["live_score"]) >= 58.0)
                 ]
                 matched_cnt = len({m.get("alb_dir") for _, m in live_pool})
                 pool_track_count = len(live_pool)
@@ -972,7 +1029,7 @@ class NativeRadioManager:
                 chosen_files = picked
                 random.shuffle(chosen_files)
 
-            elif strat == "groove" and track_scores:
+            elif strat == "groove":
                 g_pool = [
                     (fp, m) for fp, m in track_scores.items()
                     if m.get("zone") == z and m.get("is_groove")
@@ -1015,9 +1072,8 @@ class NativeRadioManager:
                         chosen_files.extend(clean_cl or a["files"])
 
             else:  # genre_mix (05 华语, 06 日系, 07 欧美, 09 爵士, 11 原声) — score-weighted & strictly guarded!
-                if track_scores and z == main_zone:
+                if z == main_zone:
                     lg_want = st.get("lang_filter")
-                    ex_lgs = set(st.get("exclude_langs") or [])
                     ex_groove = bool(st.get("exclude_groove"))
                     cands = []
                     for fp, m in track_scores.items():
@@ -1032,7 +1088,7 @@ class NativeRadioManager:
                             if m.get("lang") != "ja":
                                 continue
                         else:
-                            if m.get("lang") in ex_lgs or m.get("is_non_vocal"):
+                            if m.get("lang") != "en" or m.get("is_non_vocal"):
                                 continue
                             if ex_groove and m.get("is_groove"):
                                 continue
@@ -1045,14 +1101,14 @@ class NativeRadioManager:
                         cooldown_files=cooldown_set, dedup_songs=True, weighted=True,
                     )
                     random.shuffle(chosen_files)
-                elif track_scores and z in ("爵士", "原声"):
+                elif sid in {"jazz", "ost"}:
                     cands = [(fp, m) for fp, m in track_scores.items() if m.get("zone") == z and not m.get("is_junk") and not m.get("is_garbled")]
                     matched_cnt = len({m.get("alb_dir") for _, m in cands})
                     pool_track_count = len(cands)
                     chosen_files = _pick_from_scored(
                         cands, st.get("target_tracks", 60), score_key="fame_score",
-                        max_per_artist=(2 if z == "爵士" else 0), max_per_album=max_alb,
-                        cooldown_files=cooldown_set, dedup_songs=(z == "爵士"), weighted=(z == "爵士"),
+                        max_per_artist=(2 if sid == "jazz" else 0), max_per_album=max_alb,
+                        cooldown_files=cooldown_set, dedup_songs=(sid == "jazz"), weighted=(sid == "jazz"),
                     )
                     random.shuffle(chosen_files)
                 else:
@@ -1074,32 +1130,6 @@ class NativeRadioManager:
             chosen_files = [fp for fp in chosen_files if relative_paths[fp] is not None]
             if not chosen_files:
                 continue
-
-            # Save signature so RoonBridge recognizes Play Now on this playlist and randomizes start automatically!
-            track_norms = []
-            album_norms = []
-            for fp in chosen_files:
-                nt, na = path_meta.get(fp, ("", ""))
-                if not na:
-                    dp = os.path.dirname(fp)
-                    base = os.path.basename(dp)
-                    if re.match(r"^(?:cd|disc|disk|vol\.?)\s*\d+", base, re.I):
-                        dp = os.path.dirname(dp)
-                    prof = profiles_by_dir.get(dp)
-                    na = _norm(prof["roon_title"]) if prof else _norm(os.path.basename(dp))
-                track_norms.append(nt)
-                album_norms.append(na)
-            new_sigs[sid] = {
-                "id": sid,
-                "name": os.path.splitext(st["filename"])[0],
-                "strategy": strat,
-                "first_track": track_norms[0] if track_norms else "",
-                "first_album": album_norms[0] if album_norms else "",
-                "head_tracks": track_norms[:6],
-                "head_albums": album_norms[:6],
-                "all_albums": list(dict.fromkeys([a for a in album_norms if a])),
-                "track_count": len(chosen_files),
-            }
 
             # Update anti-repeat rotation ledger (retain ~5 recent weekly rounds, capped at 75% of pool!)
             if strat == "full_albums":
@@ -1131,7 +1161,6 @@ class NativeRadioManager:
                 "path": m3u_path,
             })
 
-        self.playlist_signatures = new_sigs
         self.rotation_history = new_history
         self._save_signatures()
         self._save_history()
@@ -1149,6 +1178,8 @@ class NativeRadioManager:
 
     def pick_stream_tracks(self, station_id: str) -> list:
         """Build a local stream queue from a generated station or the full library."""
+        if station_id == "lights_out":
+            return [entry["path"] for entry in self.lights_out_entries()]
         if station_id == "all":
             all_files = []
             for z in self.library_partitions():
@@ -1177,18 +1208,5 @@ class NativeRadioManager:
                         and os.path.splitext(cand)[1].lower() in STREAM_AUDIO_EXTS
                     ):
                         files.append(cand)
-            if files:
-                if st["strategy"] != "full_albums":
-                    random.shuffle(files)
-                return files
-
-        if st["strategy"] == "favorites":
-            return []
-        pool = self._filter_by_genres(self._load_zone_albums_from_sqlite(zone), st["genres"])
-        random.shuffle(pool)
-        files = []
-        for a in pool:
-            files.extend(a["files"] if st["strategy"] == "full_albums" else random.sample(a["files"], min(3, len(a["files"]))))
-        if st["strategy"] != "full_albums":
-            random.shuffle(files)
-        return files
+            return files
+        return []

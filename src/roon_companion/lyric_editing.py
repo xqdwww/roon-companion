@@ -13,6 +13,7 @@ import unicodedata
 from contextlib import closing
 from pathlib import Path
 
+import mutagen
 import requests
 from mutagen.dsf import DSF
 from mutagen.flac import FLAC
@@ -21,7 +22,21 @@ from mutagen.mp4 import MP4
 
 from .ai_client import call_ai
 from .file_transactions import edit_library_file, restore_library_file
-from .lyrics_db import norm_key, parse_lrc, strip_track_prefix
+from .lyrics_db import (
+    _index_album_differs,
+    _index_title_differs,
+    _plain,
+    _same_performance,
+    audio_identity,
+    norm_key,
+    parse_lrc,
+    strip_track_prefix,
+)
+
+
+class LibraryOffline(RuntimeError):
+    def __init__(self):
+        super().__init__("The configured music library is offline. Reconnect it and try again.")
 
 
 class LyricConflict(ValueError):
@@ -160,27 +175,53 @@ class LyricEditor:
             raise LyricConflict("Lyrics have changed. Refresh and try again.")
         return current
 
-    def _audio_path(self, track):
-        if not self.db.music_root or not all(track):
+    def _library_root(self):
+        if not self.db.music_root:
             return None
-        root = Path(self.db.music_root).resolve()
-        normalized_title = norm_key(strip_track_prefix(track[0]))
+        try:
+            root = Path(self.db.music_root).resolve()
+            if root.is_dir() and any((root / zone).is_dir() for zone in self.db.zones or ["."]):
+                return root
+        except (OSError, RuntimeError) as exc:
+            raise LibraryOffline() from exc
+        raise LibraryOffline()
+
+    def _audio_path(self, track):
+        root = self._library_root()
+        if not root or not all(track):
+            return None
+        title, artist, album = track
         with self.db._lock, closing(self.db._conn()) as conn:
             found = conn.execute(
-                "SELECT path FROM tracks_index WHERE norm_title IN (?, ?) AND norm_artist=? AND norm_album=?",
-                (norm_key(track[0]), normalized_title, norm_key(track[1]), norm_key(track[2])),
+                """SELECT path, title, artist, album, norm_album FROM tracks_index
+                   WHERE norm_title IN (?, ?) AND norm_artist=? AND norm_album=?""",
+                (norm_key(title), norm_key(strip_track_prefix(title)), norm_key(artist), norm_key(album)),
             ).fetchall()
-        paths = []
+        paths = set()
         for row in found:
-            path = Path(row["path"])
-            if not path.is_absolute():
-                path = root / path
-            if (path.is_relative_to(root) and path.resolve() == path and path.is_file()
-                    and path.suffix.lower() in {".flac", ".m4a", ".mp4", ".mp3", ".dsf"}):
-                paths.append(path)
-        return paths[0] if len(paths) == 1 else None
+            path = root / row["path"]
+            if (_index_title_differs(row["title"], title)
+                    or _index_album_differs(row["album"], row["norm_album"], album)
+                    or not path.is_relative_to(root)
+                    or path.suffix.lower() not in {".flac", ".m4a", ".mp4", ".mp3", ".dsf"}):
+                continue
+            try:
+                if path.resolve() != path or not path.is_file():
+                    continue
+                tagged, credit, release = audio_identity(path)
+            except FileNotFoundError:
+                continue
+            except (mutagen.MutagenError, OSError, ValueError):
+                # An unreadable plausible duplicate cannot safely be ruled out.
+                return None
+            if (norm_key(credit or row["artist"]) == norm_key(artist)
+                    and _same_performance(title, album, tagged or row["title"], release or row["album"])):
+                paths.add(path)
+        self._library_root()
+        return next(iter(paths)) if len(paths) == 1 else None
 
     def search(self, track, title, artist, duration, *, assisted=False):
+        self._library_root()
         model = ""
         if assisted:
             reply = call_ai(
@@ -219,6 +260,8 @@ class LyricEditor:
                     artist and norm_key(candidate_artist) != norm_key(artist)
                 ):
                     continue
+                if _index_title_differs(candidate_title, track[0]):
+                    continue
                 seconds = row.get("duration") or 0
                 if not isinstance(seconds, (int, float)) or (duration and seconds and abs(seconds - duration) > 10):
                     continue
@@ -226,6 +269,9 @@ class LyricEditor:
                 if not isinstance(raw, str) or len(raw) > 60000:
                     continue
                 document = parse_lrc(raw)
+                if ((track[1] and norm_key(candidate_artist) != norm_key(track[1]))
+                        or not _same_performance(track[0], track[2], candidate_title, row.get("albumName"))):
+                    document = _plain(document)
                 if not document["lines"]:
                     continue
                 key = secrets.token_urlsafe(18)
@@ -254,7 +300,7 @@ class LyricEditor:
     def _save(self, track, current, doc, *, corrected, publish=False):
         previous = self._selection(track)
         operation = None
-        target = self._audio_path(track) if publish or previous.get("operation") else None
+        target = self._audio_path(track) if publish else None
         if publish and target:
             raw = serialize_lyrics(doc["lines"])
             operation = edit_library_file(
@@ -276,6 +322,7 @@ class LyricEditor:
 
     def correct(self, track, revision, candidate, preview_hash, expected_storage):
         with self.lock:
+            self._library_root()
             current = self._checked(track, revision)
             preview = self.preview(candidate, track)
             target = "file" if self._audio_path(track) else "companion"
@@ -286,6 +333,7 @@ class LyricEditor:
 
     def timing(self, track, revision, original_hash, offset_ms):
         with self.lock:
+            self._library_root()
             current = self._checked(track, revision, original_hash)
             if not current["synced"] or not current["lines"]:
                 raise ValueError("Timing requires synchronized lyrics")
@@ -308,10 +356,10 @@ class LyricEditor:
 
     def restore(self, track, revision):
         with self.lock:
-            current = self._checked(track, revision)
             selection = self._selection(track)
             operation = selection.get("operation")
             target = self._audio_path(track) if operation else None
+            current = self._checked(track, revision)
             restored = None
             if operation:
                 if not target:

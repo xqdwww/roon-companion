@@ -36,6 +36,7 @@ class Config:
     music_country: str = "US"
     music_open_mode: str = "web"
     live_radio_config: Path | None = None
+    lights_out_playlist: Path | None = None
     classical_guides_store: Path | None = None
 
     def validate(self) -> None:
@@ -136,6 +137,7 @@ def load_config(path: Path | None = None) -> Config:
         music_provider=str(pick("ROON_MUSIC_PROVIDER", "music_provider", "apple_music")).strip().lower() or "apple_music",
         music_country=str(pick("ROON_MUSIC_COUNTRY", "music_country", "US")).strip().upper() or "US",
         music_open_mode=str(pick("ROON_MUSIC_OPEN_MODE", "music_open_mode", "web")).strip().lower() or "web",
+        lights_out_playlist=optional_path(pick("ROON_LIGHTS_OUT_PLAYLIST", "lights_out_playlist", None)),
         live_radio_config=optional_path(pick("ROON_LIVE_RADIO_CONFIG", "live_radio_config", None)),
         classical_guides_store=optional_path(pick("CLASSICAL_GUIDES_STORE", "classical_guides_store", None)),
     )

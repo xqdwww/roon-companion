@@ -490,6 +490,7 @@ html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
     <button id="btnPP" class="hbtn" onclick="ctrl('playpause')" aria-label="播放暂停"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path id="btnPPIcon" d="M8 5v14l11-7z"/></svg></button>
     <div id="volHud" class="vol-hud" style="display:none">
       <button onclick="stepVol(-3)" title="音量减" aria-label="音量减"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <input id="hudVolSlider" type="range" aria-label="Volume" style="touch-action:none;width:12vw;max-width:140px;height:32px">
       <span id="hudVolVal">--</span>
       <button onclick="stepVol(3)" title="音量加" aria-label="音量加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
@@ -581,6 +582,7 @@ html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
 <script src="/static/assets.js"></script>
 <script src="/static/lyric-timing.js"></script>
 <script src="/static/playback-state.js"></script>
+<script src="/static/volume-controls.js"></script>
 <script>
 var $ = function(id) { return document.getElementById(id); };
 var esc = function(s) {
@@ -615,8 +617,8 @@ function authHeaders(base) {
 
 
 var state = null;
-var selectedZoneId = localStorage.getItem('roon_display_zone') || '';
-var vinylMode = localStorage.getItem('roon_display_vinyl') !== '0';
+var selectedZoneId = readPreference('roon_display_zone') || '';
+var vinylMode = readPreference('roon_display_vinyl') !== '0';
 var forceClock = false;
 var lastStateTs = performance.now();
 var lastSyncWallTs = 0;
@@ -628,8 +630,8 @@ var acceptPlaybackState = createPlaybackStateOrder();
 var playbackProgress = createPlaybackProgress();
 var displaySeekDrag = "";
 var wakeSentinel = null, wakeOn = false;
-var dimLevel = Number(localStorage.getItem('roon_disp_dim') || 0);
-var fontScaleLevel = Number(localStorage.getItem('roon_disp_font_scale') || 0);
+var dimLevel = Number(readPreference('roon_disp_dim') || 0);
+var fontScaleLevel = Number(readPreference('roon_disp_font_scale') || 0);
 var instrumentalRequest = null;
 var toastTimer = null;
 
@@ -675,7 +677,7 @@ function applyArtStyle() {
 }
 function toggleArtStyle() {
   vinylMode = !vinylMode;
-  localStorage.setItem('roon_display_vinyl', vinylMode ? '1' : '0');
+  savePreference('roon_display_vinyl', vinylMode ? '1' : '0');
   applyArtStyle();
 }
 function toggleClockForce() {
@@ -731,7 +733,7 @@ function applyDim() {
 }
 function cycleDim() {
   dimLevel = (dimLevel + 1) % 4;
-  localStorage.setItem('roon_disp_dim', String(dimLevel));
+  savePreference('roon_disp_dim', String(dimLevel));
   applyDim();
 }
 function applyFontScale() {
@@ -747,7 +749,7 @@ function applyFontScale() {
 }
 function cycleFontScale() {
   fontScaleLevel = (fontScaleLevel + 1) % 3;
-  localStorage.setItem('roon_disp_font_scale', String(fontScaleLevel));
+  savePreference('roon_disp_font_scale', String(fontScaleLevel));
   applyFontScale();
   showToast(['已切换：标准字号', '已切换：大字远读', '已切换：超大远读'][fontScaleLevel]);
 }
@@ -928,7 +930,7 @@ document.addEventListener('click', function(e) {
 document.addEventListener('keydown', handleDispZonePickerKeydown);
 function pickZone(zid) {
   selectedZoneId = String(zid);
-  localStorage.setItem('roon_display_zone', selectedZoneId);
+  savePreference('roon_display_zone', selectedZoneId);
   lastLyrSig = '';
   render();
 }
@@ -985,17 +987,18 @@ function ctrl(action) {
     }
   });
 }
-function stepVol(delta) {
-  var z = getZone();
-  var out0 = z && z.outputs && z.outputs[0];
-  if (!out0) return;
-  postJson('/api/volume', {output_id: out0.output_id, value: delta, method: 'relative'}).then(function(result) {
-    if (!result || result.ok === false) {
-      showToast(extractErrMsg(result, '音量调节失败'));
-      pollState();
-    }
-  });
-}
+var displayVolume = createVolumeControls({
+  slider: $('hudVolSlider'),
+  paint: function(value, output) {
+    $('hudVolVal').textContent = output && output.is_muted ? '静音' : value == null ? '--' : String(value);
+  },
+  send: function(id, value) { return postJson('/api/volume', {output_id:id, value:value, method:'absolute'}); },
+  onError: function(error) {
+    showToast(extractErrMsg(error, '音量调节失败'));
+    pollState();
+  }
+});
+function stepVol(delta) { displayVolume.step(delta); }
 function seekTo(sec) {
   var zone = getZone();
   if (!zone) return;
@@ -1140,8 +1143,9 @@ function render() {
   var out0 = z && z.outputs && z.outputs[0];
   if (out0 && out0.volume !== null && out0.volume !== undefined) {
     $('volHud').style.display = 'inline-flex';
-    $('hudVolVal').textContent = out0.is_muted ? '静音' : String(Math.round(out0.volume));
+    displayVolume.sync(out0);
   } else {
+    displayVolume.sync(null);
     $('volHud').style.display = 'none';
   }
 
@@ -1378,7 +1382,7 @@ function applyDisplayTheme() {
   var theme = 'dark';
   try {
     var query = /[?&]theme=(light|dark)\b/i.exec(location.search || '');
-    var saved = query ? query[1].toLowerCase() : localStorage.getItem('roon_theme_pref');
+    var saved = query ? query[1].toLowerCase() : readPreference('roon_theme_pref');
     if (saved === 'light') theme = 'light';
   } catch (e) {}
   document.documentElement.setAttribute('data-theme', theme);
@@ -1387,7 +1391,7 @@ function applyDisplayLang() {
   var lang = 'en';
   try {
     var m = /[?&]lang=(zh|en)\b/i.exec(location.search || '');
-    var pref = m ? m[1].toLowerCase() : (localStorage.getItem('roon_ui_lang') || 'auto').toLowerCase();
+    var pref = m ? m[1].toLowerCase() : (readPreference('roon_ui_lang') || 'auto').toLowerCase();
     if (pref === 'en' || pref === 'zh') lang = pref;
     else lang = String(navigator.language || 'en').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
   } catch (e) {}

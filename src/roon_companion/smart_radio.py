@@ -140,7 +140,7 @@ CLASSICAL_ERA_GROUPS = {
     "modern_20c": ["斯特拉文斯基", "stravinsky", "肖斯塔科维奇", "shostakovich", "普罗科菲耶夫", "prokofiev", "巴托克", "bartok", "勋伯格", "梅西安", "格什温", "皮亚佐拉", "piazzolla", "帕特", "part", "霍尔斯特", "holst", "科普兰"],
 }
 
-LIVE_PAT = re.compile(r"\b(?:live|concert|unplugged|mtv|tour|neujahrskonzert|new\s+year'?s\s+concert)\b|演唱会|演唱會|音乐会|音樂會|现场|現場", re.I)
+LIVE_PAT = re.compile(r"(?<![a-z])(?:live|concert|unplugged|neujahrskonzert)(?![a-z])|演唱会|演唱會|音乐会|音樂會|现场|現場|巡回", re.I)
 KANA_PAT = re.compile(r"[\u3040-\u30ff]")
 CJK_PAT = re.compile(r"[\u4e00-\u9fff]")
 YEAR_PAT = re.compile(r"(?:19[2-9]\d|20[0-2]\d)")
@@ -213,7 +213,7 @@ def _read_album_year_composer(fp: str):
 
 def _detect_lang(artist: str, album: str, sample_title: str, genres: list, zone: str) -> str:
     gl = {g.lower() for g in genres}
-    if zone == "古典":
+    if (zone or "").casefold() in {"古典", "classical"}:
         return "classical"
     txt = f"{artist} {album} {sample_title}"
     tl = txt.lower()
@@ -235,9 +235,47 @@ def _detect_lang(artist: str, album: str, sample_title: str, genres: list, zone:
         return "zh"
     if "instrumental" in gl or "new age" in gl:
         return "inst"
-    if CJK_PAT.search(f"{artist} {sample_title}"):
+    if CJK_PAT.search(f"{artist} {sample_title} {album}"):
         return "zh"
     return "west"
+
+def usable_radio_title(title):
+    text = (title or "").strip()
+    if not text or re.search(r"(?:^|[-–—]\s*)track\s*0*\d+$|[\x80-\x9f\ufffd]", text, re.I):
+        return False
+    # A run of misdecoded bytes is distinct from accents in a Latin title.
+    return not re.fullmatch(r"[\u00a0-\u00ff\s]{2,}", text)
+
+
+def classify_radio_tracks(scores, profiles):
+    """Refresh classification from current tags before applying station filters."""
+    languages = defaultdict(set)
+    for row in scores.values():
+        album = row.get("album") or ""
+        artist = row.get("artist") or ""
+        title = row.get("title") or ""
+        profile = profiles.get(row.get("alb_dir"), {})
+        genres = profile.get("genres") or row.get("genres") or []
+        if isinstance(genres, str):
+            genres = genres.split(";")
+        tags = {genre.strip().casefold() for genre in genres}
+        lang = _detect_lang(artist, album, title, genres, row.get("zone") or "")
+        if lang == "west" and not tags:
+            lang = profile.get("lang") or row.get("lang") or ""
+        if lang in {"zh", "ja"} and artist:
+            languages[artist].add(lang)
+        row["lang"] = "en" if lang == "west" else lang
+        row["is_garbled"] = not usable_radio_title(title)
+        row["is_non_vocal"] = bool(tags & {"instrumental", "new age", "classical", "ambient"})
+        if tags:
+            row["is_groove"] = bool(tags & {"funk", "r&b", "soul", "hip-hop", "hip hop", "electronic", "dance"}) and not (
+                row["is_non_vocal"] or tags & {"folk", "acoustic", "soundtrack"}
+            )
+    for row in scores.values():
+        evidence = languages.get(row.get("artist"))
+        if row["lang"] in {"en", ""} and evidence == {"ja"}:
+            row["lang"] = "ja"
+
 
 def _detect_classical_era(artist: str, album: str, composer: str, rel_dir: str) -> str:
     blob = f"{artist} {album} {composer} {rel_dir}".lower()

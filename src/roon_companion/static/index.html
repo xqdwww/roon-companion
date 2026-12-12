@@ -942,6 +942,10 @@ input[type="range"] {
   border-radius: 999px; background: rgba(255,255,255,0.18); outline: none;
   margin: 10px 0;
 }
+#volBar {
+  box-sizing: border-box; height: 32px; margin: 0; padding: 14px 0;
+  background-clip: content-box; touch-action: none;
+}
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   width: 16px; height: 16px; border-radius: 50%;
@@ -1924,7 +1928,6 @@ pre.yaml {
   }
   #volCard { margin-bottom: 8px; padding: 9px 14px; }
   #volCard .vol-head { margin-bottom: 6px !important; }
-  #volCard input[type="range"] { margin: 6px 0; }
   #djCard { margin-top: 10px; padding: 7px 9px; }
   .stage-wrap { width: 38vh; max-width: 304px; min-width: 210px; margin: 0 auto 10px; }
   .np-meta { margin-bottom: 6px; }
@@ -2456,7 +2459,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             <div id="volNum" class="vol-num">--</div>
           </div>
         </div>
-        <input id="volBar" type="range" min="0" max="100" value="0">
+        <input id="volBar" aria-label="Volume" type="range" min="0" max="100" value="0">
       </div>
 
       <!-- Home Quick Offline DJ Trigger Bar + Random Full Album (Fixed 1-row bar; opens Spotlight Modal) -->
@@ -3244,8 +3247,8 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
           </div>
           <div class="set-switch-row">
             <div>
-              <div class="set-label">本地电台歌单随机起点</div>
-              <div class="set-hint">开启后每次播放电台从随机曲目切入，避免总听第一首</div>
+              <div class="set-label">本地电台随机播放</div>
+              <div class="set-hint">启动电台时随机播放，整专和「关灯以后」按原顺序播放</div>
             </div>
             <button type="button" id="setRandomStart" class="switch on" onclick="toggleSetSwitch('setRandomStart')"></button>
           </div>
@@ -3310,6 +3313,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
 <script src="/static/assets.js"></script>
 <script src="/static/lyric-timing.js"></script>
 <script src="/static/playback-state.js"></script>
+<script src="/static/volume-controls.js"></script>
 <script src="/static/active-guide.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -3327,10 +3331,10 @@ function safeScrollTo(el, top, smooth) {
 
 let state = null;
 let info = null;
-let selectedZoneId = localStorage.getItem('roon_zone_id') || '';
+let selectedZoneId = readPreference('roon_zone_id') || '';
 let lastStateTs = performance.now();
 let lastSyncWallTs = 0;
-let isSeeking = false, isVolDragging = false;
+let isSeeking = false;
 let lyricsOpen = false;
 let lastLyricKey = '', activeLyricIdx = -1, userScrollTs = 0;
 let radioMode = 'album';
@@ -3353,13 +3357,14 @@ let albumTrigger = null;
 let pendingAlbumTrigger = null;
 let dailyHistory = [];
 let dailyLoading = false;
-let ipadRightPane = localStorage.getItem('roon_ipad_pane') || 'lyrics';
+let ipadRightPane = readPreference('roon_ipad_pane') || 'lyrics';
 let wakeLockSentinel = null, wakeEnabled = false;
-let dimLevel = Number(localStorage.getItem('roon_dim_level') || 0);
+let dimLevel = Number(readPreference('roon_dim_level') || 0);
 let _zonePickerSignature = '';
 
 // Index-safe lookup arrays (100% immune to apostrophes/quotes in titles & artist names!)
-let _queueIds = [];
+let queueRevision = 0;
+let queueZone = "";
 let _queueTracks = [];
 let _dailyHistKeys = [];
 let _liveStations = [];
@@ -3399,14 +3404,14 @@ function getThemeQueryOverride() {
 }
 function getThemePref() {
   try {
-    var p = (localStorage.getItem('roon_theme_pref') || 'auto').toLowerCase();
+    var p = (readPreference('roon_theme_pref') || 'auto').toLowerCase();
     if (p === 'light' || p === 'dark' || p === 'auto') return p;
   } catch (e) {}
   return 'auto';
 }
 function setThemePref(pref) {
   var clean = (pref === 'light' || pref === 'dark') ? pref : 'auto';
-  try { localStorage.setItem('roon_theme_pref', clean); } catch (e) {}
+  try { savePreference('roon_theme_pref', clean); } catch (e) {}
   applySystemTheme(getSystemTheme());
   if (typeof updateMineSettingsSummary === 'function') updateMineSettingsSummary();
 }
@@ -3496,7 +3501,7 @@ function isWideIpad() { return window.innerWidth >= 820; }
 function setIpadRightPane(pane) {
   if (pane !== 'lyrics') closeLyricTiming();
   ipadRightPane = pane;
-  localStorage.setItem('roon_ipad_pane', pane);
+  savePreference('roon_ipad_pane', pane);
   var pr = $('playRight');
   if (pr) pr.setAttribute('data-pane', pane);
   if ($('ipTabLyr')) $('ipTabLyr').classList.toggle('active', pane === 'lyrics');
@@ -3535,7 +3540,7 @@ function applyDim() {
 }
 function cycleDim() {
   dimLevel = (dimLevel + 1) % 3;
-  localStorage.setItem('roon_dim_level', String(dimLevel));
+  savePreference('roon_dim_level', String(dimLevel));
   applyDim();
 }
 
@@ -3545,7 +3550,9 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
+let tabAuthToken = '';
 function getAuthToken() {
+  if (tabAuthToken) return tabAuthToken;
   try { return sessionStorage.getItem('roonCompanionToken') || ''; } catch (e) { return ''; }
 }
 function authHeaders(base) {
@@ -3564,6 +3571,7 @@ function formatApiErrorDetail(data, fallback) {
   if (typeof data === 'string') return data || fallback;
   if (data.message && typeof data.message === 'string') return data.message;
   if (data.error && typeof data.error === 'string') {
+    if (data.error === 'library_offline') return L('配置的音乐库目录不可用，请重新连接后重试。', 'The configured music library is offline. Reconnect it and try again.');
     if (data.error === 'zone_unavailable') return L('指定音区或输出当前不可用，请重新选择音区', 'Selected zone or output is unavailable. Please choose another zone.');
     return data.error;
   }
@@ -3599,7 +3607,8 @@ async function api(url, body, methodOverride) {
     _authPrompted = true;
     var entered = window.prompt('此实例已启用局域网访问令牌（ROON_ACCESS_TOKEN），请输入令牌：', '');
     if (entered && entered.trim()) {
-      try { sessionStorage.setItem('roonCompanionToken', entered.trim()); } catch (e) {}
+      tabAuthToken = entered.trim();
+      try { sessionStorage.setItem('roonCompanionToken', tabAuthToken); } catch (e) {}
       opts.headers = authHeaders(body !== undefined && body !== null ? {'Content-Type': 'application/json'} : {});
       r = await fetch(url, opts);
     }
@@ -3956,14 +3965,7 @@ function resetVolumeDeck(name) {
     $('volNum').textContent = '--';
     $('volNum').classList.remove('muted');
   }
-  var vb = $('volBar');
-  if (vb) {
-    vb.disabled = true;
-    vb.min = 0;
-    vb.max = 100;
-    vb.value = 0;
-  }
-  isVolDragging = false;
+  playVolume.sync(null);
   setVolumeGuardUI(null, false);
   setMuteButtonUI(false, false);
 }
@@ -3986,11 +3988,7 @@ function renderState() {
     $('npTitle').textContent = selectedZoneId && zones.length
       ? L('所选音区不可用，请重新选择', 'Selected room is unavailable. Choose a room.')
       : state.connected ? L('未发现音频区域', 'No audio zone') : L('正在连接 Roon Core...', 'Connecting to Roon Core…');
-    _queueTracks = [];
-    _queueIds = [];
-    $('qList').textContent = '';
-    $('qCount').textContent = '(0)';
-    if ($('qCountTab')) $('qCountTab').textContent = '(0)';
+    renderQueue([], null, "");
     if ($('npActions')) $('npActions').style.display = 'none';
     updateWantNowBtnUI();
     resetVolumeDeck(state.connected ? L('未发现音频区域', 'No audio zone') : L('正在连接 Roon Core...', 'Connecting to Roon Core...'));
@@ -4071,39 +4069,15 @@ function renderState() {
   const out0 = (cur.outputs || [])[0];
   if (out0 && out0.volume !== null && out0.volume !== undefined) {
     $('volName').textContent = out0.name || cur.name || L('音量控制', 'Volume Control');
-    $('volNum').textContent = Math.round(out0.volume);
+    playVolume.sync(out0);
     $('volNum').classList.toggle('muted', !!out0.is_muted);
     setMuteButtonUI(!!out0.is_muted, true);
     setVolumeGuardUI(out0.max_guard, true);
-    const vb = $('volBar');
-    vb.min = (out0.min !== null && out0.min !== undefined) ? out0.min : 0;
-    const rawMax = (out0.max !== null && out0.max !== undefined) ? out0.max : 100;
-    vb.max = (out0.max_guard !== null && out0.max_guard !== undefined) ? out0.max_guard : rawMax;
-    vb.disabled = false;
-    if (!isVolDragging) vb.value = Math.min(vb.max, out0.volume);
   } else {
     resetVolumeDeck(cur.name + L('（固定电平输出）', ' (Fixed Volume)'));
   }
 
-  // Queue (skip currently playing row #0 when Roon includes it at queue head)
-  const q = upcomingQueue(cur.queue, np);
-  _queueTracks = q;
-  _queueIds = q.map(it => it.queue_item_id);
-  const qLbl = `(${q.length})`;
-  $('qCount').textContent = qLbl;
-  if ($('qCountTab')) $('qCountTab').textContent = qLbl;
-  $('qList').innerHTML = q.length ? q.map((it, i) => `
-    <div class="q-item" onclick="playQueueIdx(${i})">
-      ${it.image_key ? `<img loading="lazy" src="${esc(coverUrl(it.image_key, 120))}">` : '<div style="width:40px;height:40px;border-radius:8px;background:rgba(255,255,255,0.06)"></div>'}
-      <div class="q-meta">
-        <div class="q-t">${esc(it.title)}</div>
-        <div class="q-s">${esc([it.artist, it.album].filter(Boolean).join(' · '))}</div>
-      </div>
-      ${trackHeartButton('queueFav', i, it)}
-      <div style="font-size:11px;color:var(--muted)">${fmtTime(it.length)}</div>
-    </div>
-  `).join('') : '<div style="text-align:center;color:var(--muted);padding:14px;font-size:13px">队列暂无后续曲目</div>';
-
+  renderQueue(cur.queue, np, cur.zone_id);
   renderLyricsContent(cur);
   renderGuardSliders();
   if ($('swAutoRadio')) $('swAutoRadio').classList.toggle('on', state.auto_radio_enabled !== false);
@@ -4115,7 +4089,7 @@ function selectZone(zid) {
   var menu = $('zoneMenu');
   closeZonePicker(!!(menu && !menu.hidden));
   selectedZoneId = zid;
-  localStorage.setItem('roon_zone_id', zid);
+  savePreference('roon_zone_id', zid);
   try { sessionStorage.setItem('roonCompanionZone', zid); } catch (e) {}
   lastLyricKey = '';
   _favTrackSig = '';
@@ -5212,7 +5186,6 @@ function lyricsWriteResponseCanApply(result, context) {
   return true;
 }
 function lyricsCorrectionSuccessText(result, corrected) {
-  if (result && result.file_write_deferred) return L('歌词已生效并显示，切歌后将自动写入音频文件', 'Lyrics applied; will write to audio file after track ends');
   if (!corrected) return L('已恢复原歌词', 'Original lyrics restored');
   var target = String(result && result.storage_target || '').trim().toLowerCase();
   if (target === 'file') return L('歌词已写入音频文件', 'Lyrics saved to the audio file');
@@ -5221,7 +5194,6 @@ function lyricsCorrectionSuccessText(result, corrected) {
   return L('歌词已保存', 'Lyrics saved');
 }
 function lyricsTranslationSuccessText(result) {
-  if (result.file_write_deferred) return L('翻译已生效并显示，切歌后将自动写入音频文件', 'Translated and shown; will write to audio file after track ends');
   if (result.storage_fallback === 'companion') return L('翻译已显示并保存在伴侣中（未匹配到唯一音频文件，暂未写入文件）', 'Translated and saved in Companion (no unique local audio file to write)');
   return result.storage_target ? lyricsCorrectionSuccessText(result, true) :
     L('歌词翻译完成并已刷新', 'Lyrics translated and refreshed');
@@ -5448,9 +5420,7 @@ async function saveLyricTiming() {
       selection_revision:lyricsRevision(zone.lyrics), original_hash:zone.lyrics.original_hash, offset_ms:draft.ms});
     if (timingDraft === draft) timingDraft = null;
     applyUpdatedLyrics(String(zone.zone_id || ''), sig, result, false);
-    toast(result.file_write_deferred
-      ? L('歌词校时已生效，切歌后将自动写入音频文件', 'Timing applied; will write to audio file after track ends')
-      : result.storage_target === 'file' ? L('歌词时间已写入音频文件', 'Timing saved to the audio file')
+    toast(result.storage_target === 'file' ? L('歌词时间已写入音频文件', 'Timing saved to the audio file')
         : L('歌词时间已保存到伴侣', 'Timing saved to Companion'));
   } catch (error) {
     if (error.status === 409) {
@@ -5597,7 +5567,7 @@ async function playGuideTrack(id) {
 function renderNowGuide(hasLyrics) {
   const request = nowGuide;
   const match = request.data;
-  const showGuide = !!match && (request.mode === 'guide' || (!request.mode && !hasLyrics));
+  const showGuide = request.visible = !!match && (request.mode === 'guide' || (!request.mode && !hasLyrics));
   ['lyricsScroll', 'ipadLyricsScroll'].forEach(function(id) {
     const lyrics = $(id);
     if (!lyrics) return;
@@ -5686,6 +5656,7 @@ function renderLyricsContent(cur, forceHighlight) {
   pill.classList.toggle('has-sync', hasSync);
   $('lyrPillTxt').textContent = isGuide ? L('导聆', 'Guide') : hasSync ? L('同步歌词', 'Synced lyrics') : (hasAny ? L('歌词', 'Lyrics') : (isLoading ? L('读取中...', 'Loading...') : L('无歌词', 'No lyrics')));
   if (np && !hasAny) ensureLyricsFallback(cur);
+  if (isGuide) return;
 
   const firstLine = (hasAny && lyr.lines[0] && lyr.lines[0].text) ? lyr.lines[0].text.slice(0, 18) : '';
   const transCount = translations.length;
@@ -5760,11 +5731,12 @@ function updateSeekUI() {
       sb.value = pos;
       $('tCur').textContent = fmtTime(pos);
     }
-    if (lyricsOpen || (isWideIpad() && ipadRightPane === 'lyrics')) syncLyricsHighlight(false);
+    if (!nowGuide.visible && (lyricsOpen || (isWideIpad() && ipadRightPane === 'lyrics'))) syncLyricsHighlight(false);
   }
 }
 
 function syncLyricsHighlight(forceScroll) {
+  if (nowGuide.visible) return;
   const cur = getZone();
   const lyr = cur && cur.lyrics;
   if (!lyr || !lyr.lines || !lyr.lines.length) return;
@@ -5887,30 +5859,15 @@ async function doTransfer() {
   }
 }
 
-function bindVolSlider(el, numEl) {
-  if (!el) return;
-  el.addEventListener('input', e => {
-    isVolDragging = true;
-    if (numEl) numEl.textContent = Math.round(e.target.value);
-  });
-  el.addEventListener('change', async e => {
-    isVolDragging = false;
-    const cur = getZone(); const out0 = cur && (cur.outputs||[])[0];
-    if (!out0) return;
-    try {
-      const r = await api('/api/volume', { output_id: out0.output_id, value: Number(e.target.value), method: 'absolute' });
-      if (!r || r.ok === false) {
-        toast(formatApiErrorDetail(r, '音量设置失败'));
-        pollStateOnce();
-      } else if (out0.max_guard !== null && out0.max_guard !== undefined && r.volume >= out0.max_guard) {
-        toast(`已触及防炸耳上限 ${out0.max_guard}`);
-      }
-    } catch (err) {
-      handleControlError(err, '音量设置失败');
-    }
-  });
-}
-bindVolSlider($('volBar'), $('volNum'));
+const playVolume = createVolumeControls({
+  slider: $('volBar'),
+  paint: function(value) { $('volNum').textContent = value == null ? '--' : String(value); },
+  send: function(id, value) { return api('/api/volume', {output_id:id, value:value, method:'absolute'}); },
+  onError: function(error) {
+    handleControlError(error, L('音量设置失败', 'Could not set volume'));
+    pollStateOnce();
+  }
+});
 
 async function toggleMute() {
   const cur = getZone(); const out0 = cur && (cur.outputs||[])[0];
@@ -5927,8 +5884,31 @@ function toggleQueue() {
   const open = el.classList.toggle('open');
   $('qArrow').textContent = open ? '收起 ▴' : '展开 ▾';
 }
-function playQueueIdx(i) {
-  if (_queueIds[i] !== undefined) playQueueItem(_queueIds[i]);
+function renderQueue(queue, np, zoneId) {
+  const q = upcomingQueue(queue, np);
+  _queueTracks = q;
+  queueZone = zoneId;
+  queueRevision++;
+  const qLbl = `(${q.length})`;
+  $('qCount').textContent = qLbl;
+  if ($('qCountTab')) $('qCountTab').textContent = qLbl;
+  $('qList').innerHTML = q.length ? q.map((it, i) => `
+    <div class="q-item" onclick="playQueueIdx(${i},${queueRevision})">
+      ${it.image_key ? `<img loading="lazy" src="${esc(coverUrl(it.image_key, 120))}">` : '<div style="width:40px;height:40px;border-radius:8px;background:rgba(255,255,255,0.06)"></div>'}
+      <div class="q-meta">
+        <div class="q-t">${esc(it.title)}</div>
+        <div class="q-s">${esc([it.artist, it.album].filter(Boolean).join(' · '))}</div>
+      </div>
+      ${trackHeartButton('queueFav', i, it)}
+      <div style="font-size:11px;color:var(--muted)">${fmtTime(it.length)}</div>
+    </div>
+  `).join('') : '<div style="text-align:center;color:var(--muted);padding:14px;font-size:13px">队列暂无后续曲目</div>';
+}
+
+function playQueueIdx(i, revision) {
+  const row = _queueTracks[i], zone = getZone();
+  if (revision !== queueRevision || !zone || zone.zone_id !== queueZone || !row || row.queue_item_id == null) return;
+  return playQueueItem(row.queue_item_id);
 }
 async function playQueueItem(qid) {
   const cur = getZone(); if (!cur) return;
@@ -6269,8 +6249,8 @@ async function loadNativeRadioStatus() {
       $('nativeStationList').innerHTML = _nativeStations.map((s, i) => {
         var cleanLabel = String(s.name || '').replace(/^\d+\s+/, '').replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim() || s.name;
         var segs = cleanLabel.split(' · ');
-        var mainT = s.id === 'favorites' ? L('红心电台', 'Favorites Radio') : (segs[0] || cleanLabel);
-        var subT = s.id === 'favorites' ? L('每轮最多 60 首收藏', 'Up to 60 favorites per round') :
+        var mainT = s.id === 'lights_out' ? L('关灯以后', 'Lights Out') : s.id === 'favorites' ? L('红心电台', 'Favorites Radio') : (segs[0] || cleanLabel);
+        var subT = s.id === 'lights_out' ? L('跨分区自选歌单', 'Across library folders') : s.id === 'favorites' ? L('每轮最多 60 首收藏', 'Up to 60 favorites per round') :
           (segs.slice(1).join(' · ') || s.zone);
         var bg = s.gradient || 'linear-gradient(135deg,#2a2a35,#4a4a5e)';
         var ico = actionIconSvg(stationIcon(s.id), false);
@@ -6293,7 +6273,7 @@ async function playNativeStationIdx(i) {
   try {
     const response = isFavorites
       ? await api('/api/native_radio/favorites/play', {zone_id: zone})
-      : await api('/api/playlists/play', {zone_id: zone, title: station.name, action: 'Play Now'});
+      : await api('/api/playlists/play', {zone_id: zone, station_id: station.id, title: station.name, action: 'Play Now'});
     toast(response && response.ok ? L('已开始播放 ', 'Playing ') + name :
       formatApiErrorDetail(response, L('请先在 Roon 中确认歌单', 'Check that the playlist is available in Roon')));
   } catch (e) {
@@ -6422,12 +6402,12 @@ async function playRecentAddedIdx(i) {
   var a = _recentAddedAlbums[i];
   if (!a) return;
   const cur = getZone();
-  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', action: 'Play Now' });
+  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', album_release_key: a.release_key || '', action: 'Play Now' });
   toast(r.ok ? `正在播放《${a.title}》` : (r.message || '播放失败'));
 }
 function getRecentSearches() {
   try {
-    var arr = JSON.parse(localStorage.getItem('roon_recent_searches') || '[]');
+    var arr = JSON.parse(readPreference('roon_recent_searches') || '[]');
     return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()) : [];
   } catch (e) { return []; }
 }
@@ -6436,7 +6416,7 @@ function saveRecentSearch(q) {
   if (!clean) return;
   var cur = getRecentSearches().filter(x => x.toLowerCase() !== clean.toLowerCase());
   cur.unshift(clean);
-  try { localStorage.setItem('roon_recent_searches', JSON.stringify(cur.slice(0, 10))); } catch (e) {}
+  savePreference('roon_recent_searches', JSON.stringify(cur.slice(0, 10)));
   renderOmniQuickChips();
 }
 function clearRecentSearches() {
@@ -6656,7 +6636,7 @@ async function playDrillAlbumIdx(i) {
   const a = _drillAlbums[i];
   if (!a) return;
   const cur = getZone();
-  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', action: 'Play Now' });
+  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', album_release_key: a.release_key || '', action: 'Play Now' });
   toast(r.ok ? `正在播放《${a.title}》` : (r.message || '播放失败'));
 }
 function renderPlayingArtists(credit, hasTrack) {
@@ -6690,7 +6670,7 @@ async function playOmniAlbumIdx(i) {
   if (!a) return;
   saveRecentSearch(omniData.query);
   const cur = getZone();
-  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', action: 'Play Now' });
+  const r = await requestLibraryPlay('album', { zone_id: playbackZoneId(), album: a.title, album_artist: a.subtitle || '', album_image_key: a.image_key || '', album_release_key: a.release_key || '', action: 'Play Now' });
   toast(r.ok ? `正在播放《${a.title}》` : (r.message || '播放失败'));
 }
 async function playOmniTrackIdx(i, action) {
@@ -6854,7 +6834,7 @@ function playSheetTrackIdx(i, action) {
   const track = _sheetTracks[i];
   if (!track) return;
   if (track.unavailable) { toast(track.unavailable); return; }
-  playSheetTrack(track.title, action, track.track_variant || '');
+  return playSheetTrack(track.play_track || track.title, action, track.track_variant || '');
 }
 async function requestLibraryPlay(kind, payload) {
   const generation = albumGeneration;
@@ -7455,6 +7435,7 @@ async function replayRecentTrack(item) {
     album_image_key: item.image_key || '',
     album_release_key: item.release_key || '',
     track: title,
+    track_variant: item.track_variant || '',
     action: 'Play Now'
   });
   if (r && r.ok) {
@@ -7834,7 +7815,7 @@ function getLangQueryOverride() {
 }
 function getLangPref() {
   try {
-    var p = (localStorage.getItem('roon_ui_lang') || 'auto').toLowerCase();
+    var p = (readPreference('roon_ui_lang') || 'auto').toLowerCase();
     if (p === 'zh' || p === 'en' || p === 'auto') return p;
   } catch (e) {}
   return 'auto';
@@ -7940,8 +7921,8 @@ var _I18N_TEXT_MAP = {
   '品味分析自动更新周期': 'Taste Analysis Interval',
   '播完自动同流派续播': 'Auto-Continue Similar Albums',
   '与「随心听」底部开关双向同步': 'Synced with the Radio tab toggle',
-  '本地电台歌单随机起点': 'Random Start for Local Stations',
-  '开启后每次播放电台从随机曲目切入，避免总听第一首': 'Start each local station on a random track',
+  '本地电台随机播放': 'Shuffle Local Stations',
+  '启动电台时随机播放，整专和「关灯以后」按原顺序播放': 'Shuffle on start. Albums and Lights Out keep their order.',
   '运行状态（只读）': 'Server Status (Read-Only)',
   '底层监听地址、鉴权令牌与音乐库路径仅支持在服务端配置，不开放网页修改。': 'Bind address, auth token, and music library paths are configured server-side only.',
   '维护工具': 'Maintenance',
@@ -8015,7 +7996,7 @@ function applyUiLanguage() {
 }
 function setLangPref(pref) {
   var clean = (pref === 'zh' || pref === 'en') ? pref : 'auto';
-  try { localStorage.setItem('roon_ui_lang', clean); } catch (e) {}
+  savePreference('roon_ui_lang', clean);
   applyUiLanguage();
 }
 function onLocalLangSelectChange() {
@@ -8035,7 +8016,7 @@ function onLocalZoneSelectChange() {
   if (!sel) return;
   selectedZoneId = sel.value || '';
   try {
-    if (selectedZoneId) localStorage.setItem('roon_zone_id', selectedZoneId);
+    if (selectedZoneId) savePreference('roon_zone_id', selectedZoneId);
     else localStorage.removeItem('roon_zone_id');
   } catch (e) {}
   if (state) renderState();
@@ -8522,7 +8503,8 @@ function renderSpecsSheetBody(d) {
   if (fs && fs.bitrate_kbps) cells.push([L('码率 / 体积', 'Bitrate / Size'), fs.bitrate_kbps + ' kbps' + (fs.size_mb ? ' · ' + fs.size_mb + ' MB' : '')]);
   if (fs && (fs.disc || fs.track_no)) cells.push([L('碟号 / 轨号', 'Disc / Track'), (fs.disc ? 'Disc ' + fs.disc + ' · ' : '') + (fs.track_no ? 'Track ' + fs.track_no : '')]);
   if (d.year) cells.push([L('发行年份', 'Year'), d.year]);
-  if (d.composer) cells.push([L('作曲家', 'Composer'), d.composer]);
+  var composer = d.composer || (fs && fs.composer);
+  if (composer) cells.push([L('作曲家', 'Composer'), composer]);
   if (d.label) cells.push([L('厂牌 / 发行', 'Label'), d.label]);
   if (d.genres && d.genres.length) cells.push([L('标准流派', 'Genres'), d.genres.join(' · ')]);
 

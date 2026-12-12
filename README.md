@@ -31,7 +31,7 @@ Roon Companion runs on your computer and connects to your Roon Server. Use the �
 
 Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
 
-[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.3.0 changelog](CHANGELOG.md#130--2026-12-06)
+[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.4.0 changelog](CHANGELOG.md#140--2026-12-13)
 
 ---
 
@@ -91,12 +91,13 @@ cp config.example.json config.json
 
 ## Highlights
 
-- **Zero-Build Frontend** uses pure HTML/CSS and strict ES2018 JavaScript with monochrome SVG icons in both themes. WebSocket and HTTP polling share an ordered playback state. The compatibility target is **iOS 12.5.8 Safari on iPad mini 2**.
-- **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Find and preview lyrics, adjust timing, or restore your previous lyrics from the remote. Optional AI translation refreshes both screens automatically. The display features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
+- **Zero-Build Frontend** uses pure HTML/CSS and strict ES2018 JavaScript with monochrome SVG icons in both themes. WebSocket and HTTP polling share an ordered playback state. The compatibility target is **iOS 12.5.8 Safari on iPad mini 2**. Play, Display and Concert Hall share touch volume controls.
+- **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Find and preview lyrics, adjust timing, or restore your previous lyrics from the remote. Lyrics and audio specs follow the selected recording. Track info shows the composer when available. If the library is offline, reconnect and retry the edit. No write is queued. Optional AI translation refreshes both screens automatically. The display features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
 - **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
 - **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `Beethoven 9`, `贝多芬第九`, `自新大陆`, `Chopin Nocturnes`), 41-genre explorer, Recently Added wall, and reusable filter bookmarks. Search includes recording lengths and recognizes act numbers such as Act III and 第三幕.
 - **Favorites sync and radio** — Companion reads the Roon `最爱` and `Favorites` playlists and tags. It exports Companion hearts as M3U8 playlists for Roon to scan. Set `music_root` and, when needed, `music_zones` to match watched storage directories. Favorites Radio rotates up to 60 tracks from a single configured partition per round. Use **Sync favorites** in Mine to import again and export now.
 - **Smart Album Radio & 12 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 12 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation and recoverable updates. Preview up to five releases, then play now, queue, or add next. Lossless bookmarks require every indexed track to be lossless. Also includes 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
+- **Lights Out** — Point `lights_out_playlist` at your own UTF-8 M3U8 file to add a station. Use one path per line relative to `music_root`, across any configured partitions. The station list and playback queue use the same available indexed tracks in file order.
 - **Daily Album Editorial & Listening Insights**: Daily album spotlight (`daily_album.py`) with local bit-depth / sample-rate / credit forensics, listening trend analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
 - **Optional Classical & Jazz Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). Generate a local `catalogue.json` via `roon-companion scan-hall` to unlock standalone or embedded (`?embed=1`) browsing, side-by-side version comparisons, and dual timed whole-work listening plans with single-unit swap. Availability is cached, hidden views pause polling, and a local guide is available when AI is offline.
 - **Room Safety & Saved Listening** — The global and per-output ceilings apply to live changes and sleep recovery. Save a playback position and see your Companion hearts, Concert Hall plans, and Roon playlists in Mine.
@@ -126,19 +127,20 @@ Environment variables override values in `config.json` (selected via `ROON_CONFI
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | Default online catalog adapter (`apple_music`/`netease`/`deezer`/`spotify`/`tidal`/`qobuz`/`qq_music`/`custom`), storefront country, and open mode (`web`/`app_uri`) |
 | `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional custom JSON list of online radio stations |
+| `lights_out_playlist` | `ROON_LIGHTS_OUT_PLAYLIST` | `null` | Optional path to a Lights Out M3U8 playlist |
 
 ### LAN Security
 
 - Binding to `127.0.0.1` rejects untrusted `Host` headers (`403`).
 - Binding to `0.0.0.0` (or a LAN IP) **fails closed** unless you configure `ROON_ACCESS_TOKEN` (`>= 24` chars) or explicitly opt into `ROON_ALLOW_LAN_NO_AUTH=true` on a trusted private home network.
-- When `ROON_ACCESS_TOKEN` is active, all `/api/*`, `/hall-app/api/*`, and `/ws` routes require the token; the Web UI prompts once and stores it only in browser `sessionStorage`.
+- When `ROON_ACCESS_TOKEN` is active, all `/api/*`, `/hall-app/api/*`, and `/ws` routes require the token. The remote uses the tab’s `sessionStorage` or keeps the token in page memory if storage is blocked.
 - Under unauthenticated LAN mode (`ROON_ALLOW_LAN_NO_AUTH=true` without `ROON_ACCESS_TOKEN`), editing AI endpoints or sensitive music credentials via Web UI is locked (`403`) unless you explicitly enable `ROON_ALLOW_LAN_SETTINGS_WRITE=true`.
 
 ---
 
 ## Optional Classical Listening Guides
 
-Set `CLASSICAL_GUIDES_STORE` or `classical_guides_store` to the path of your own SQLite guide store. With an indexed `music_root`, matched recordings show guides in Play and the album sheet, and instrumental cues appear on the tablet display. The same guides appear in Concert Hall when enabled. Comparison playback requires an identifiable local track and a unique matching release in Roon.
+Set `CLASSICAL_GUIDES_STORE` or `classical_guides_store` to the path of your own SQLite guide store. With an indexed `music_root`, matched recordings show guides in Play and the album sheet, and instrumental cues appear on the tablet display. The same guides appear in Concert Hall when enabled. Comparison cards can also show other performances of the same work and movement in the store, with performer, year and duration when available. Comparison playback requires an identifiable local track and a unique matching release in Roon.
 
 Companion opens the store read-only and ships without guide content. The store uses `tracks(id, album_id, disc, track, details, base)` and `aliases(key, id)`, with optional `comparisons(id, payload)`, `file_manifest(relative_path, track_id)`, and `track_keys(id, nas_id, release_track_id, path, local_relative_path)`. Store guide text in `base` as a JSON object with `track`, `work`, and `sections`; put recording duration in the `details` JSON object and comparison entries in the `payload` JSON array. Use `path:` aliases or manifest paths relative to `music_root` for portable matching, preserving filename case in the manifest. The feature stays inactive when the path is unset or the file is missing.
 
@@ -150,6 +152,8 @@ Generate a validated `catalogue.json` from any local Classical or Jazz folder (k
 roon-companion scan-hall /path/to/Classical --output ~/.local/state/roon-companion/hall_catalogue.json
 CONCERT_HALL_ENABLED=true CONCERT_CATALOGUE=~/.local/state/roon-companion/hall_catalogue.json roon-companion
 ```
+
+Choose a Roon room or local playback, then start an album or select a track. For browser playback, set `music_root` to the directory you scanned and use a format your browser can play. Rerun `scan-hall` if an older catalogue has no relative paths. When authentication is enabled, audio URLs contain the access token. Keep them private.
 
 Audit missing Artist, Composer, and Album artwork inside your live Roon database (read-only):
 
@@ -183,6 +187,9 @@ src/roon_companion/
 └── static/
     ├── index.html          # Main ES2018 console (Light/Dark, desktop/iPad/mobile)
     ├── display.html        # OLED vinyl + far-field lyrics display
+    ├── playback-state.js    # Playback state, progress and Concert Hall queue
+    ├── volume-controls.js   # Shared touch slider and volume requests
+    ├── active-guide.js      # Listening guides and comparison cards
     ├── assets.js            # Authenticated media URLs and queue rendering helpers
     ├── lyric-timing.js      # Shared synchronized lyric line selection
     └── live_radio_stations.json

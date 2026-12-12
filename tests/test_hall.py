@@ -1,10 +1,16 @@
 import json
+import secrets
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from roon_companion.app import create_app
+from roon_companion.bridge import RoonBridge
+from roon_companion.config import Config
 from roon_companion.hall import (
     _HallUserState,
     _normalize_chinese_act,
@@ -327,3 +333,91 @@ def test_index_pauses_status_polling_and_has_ios12_clearance_fallback(tmp_path: 
     assert "document.hidden" in html
     assert "@supports not (gap: 1px)" in html
     assert "padding-bottom: 5.5rem" in html
+
+
+def test_hall_audio_is_authenticated_catalogue_only_and_supports_ranges(tmp_path):
+    root = tmp_path / "audio"
+    root.mkdir()
+    outside = tmp_path / "outside.wav"
+    outside.write_bytes(b"outside")
+    (root / "alias.wav").symlink_to(outside)
+    (root / "hidden.txt").write_bytes(b"other")
+    (root / "one.wav").write_bytes(b"RIFFaudio")
+    catalogue = tmp_path / "hall.json"
+    _write_catalogue(catalogue)
+    data = json.loads(catalogue.read_text())
+    data["albums"][0]["tracks"] = [
+        {"title": f"Piece {index}", "duration_seconds": 3, "relative_path": path}
+        for index, path in enumerate(["one.wav", "../outside.wav", str(outside), "alias.wav", "hidden.txt", "missing.wav"])
+    ]
+    catalogue.write_text(json.dumps(data))
+    cfg = Config(state_dir=tmp_path / "state", music_root=root, hall_enabled=True, hall_catalogue=catalogue,
+                 access_token=secrets.token_urlsafe(32))
+    client = TestClient(create_app(cfg), base_url="http://localhost")
+    headers = {"Authorization": "Bearer " + cfg.access_token}
+    endpoint = "/hall-app/api/audio/{}?album_id=album-1"
+    assert 'value="local"' in client.get("/hall-app/").text
+    assert client.get(endpoint.format(0)).status_code == 401
+    assert client.get(endpoint.format(0) + "&token=unknown").status_code == 401
+    media = client.get(endpoint.format(0), headers={**headers, "Range": "bytes=0-3"})
+    assert media.status_code == 206 and media.content == b"RIFF"
+    assert client.get(endpoint.format(0) + "&token=" + cfg.access_token).content == b"RIFFaudio"
+    assert client.get("/hall-app/api/catalogue?token=" + cfg.access_token).status_code == 401
+    public = client.get("/hall-app/api/catalogue", headers=headers)
+    assert "relative_path" not in public.text and "one.wav" not in public.text
+    for index in [-1, 1, 2, 3, 4, 5, 6]:
+        assert client.get(endpoint.format(index), headers=headers).status_code == 404
+
+
+def test_hall_remote_selection_uses_verified_suffix_and_ends_without_auto_radio(tmp_path):
+    catalogue = tmp_path / "hall.json"
+    _write_catalogue(catalogue)
+    data = json.loads(catalogue.read_text())
+    album = data["albums"][0]
+    album["tracks"].append({"title": "Finale", "duration_seconds": 105})
+    catalogue.write_text(json.dumps(data))
+    cfg = Config(state_dir=tmp_path / "state", hall_enabled=True, hall_catalogue=catalogue)
+    bridge = RoonBridge(cfg)
+    bridge.api = SimpleNamespace(zones={"room": {"settings": {"shuffle": True}}}, shuffle=Mock(return_value=True))
+    client = TestClient(create_app(cfg, bridge), base_url="http://localhost")
+    bridge.albums_cache = [{"title": album["title"], "subtitle": album["artist"], "image_key": "art"}]
+    bridge._browse_navigate_and_act = Mock(return_value=(True, "OK"))
+    bridge.get_release_tracks = Mock(return_value=[
+        {"title": "1. Opening", "track_variant": "opening"},
+        {"title": "2. Finale", "track_variant": "ending"},
+    ])
+    endpoint = "/hall-app/api/play"
+    body = {"album_id": "album-1", "zone_id": "room"}
+    assert 'value="local"' not in client.get("/hall-app/").text
+    for index in (-1, 2, True):
+        assert client.post(endpoint, json={**body, "start": index}).status_code == 422
+    assert client.post(endpoint, json={**body, "start": 1}).json()["ok"]
+    bridge.api.shuffle.assert_called_once_with("room", False)
+    action = bridge._browse_navigate_and_act.call_args
+    assert action.args == ("room", [album["title"], "2. Finale"])
+    assert action.kwargs["track_variant"] == "ending"
+    assert action.kwargs["release_key"] and action.kwargs["image_key"] == "art"
+    assert "room" in bridge._finite_zones
+    bridge._finite_zones.clear()
+    bridge.get_release_tracks.return_value.append({"title": "2. Finale", "track_variant": "duplicate"})
+    assert not client.post(endpoint, json={**body, "start": 1}).json()["ok"]
+    assert bridge._browse_navigate_and_act.call_count == 1
+    assert client.post(endpoint, json=body).json()["ok"]
+    assert bridge._browse_navigate_and_act.call_args.args == ("room", [album["title"]])
+    assert "room" in bridge._finite_zones
+
+
+def test_hall_cards_compare_the_same_movement_from_the_actual_catalogue(tmp_path):
+    catalogue = tmp_path / "hall.json"
+    _write_catalogue(catalogue)
+    data = json.loads(catalogue.read_text())
+    album = data["albums"][0]
+    data["albums"].append({**album, "id": "other", "artist": "Second Group",
+                           "tracks": [{"title": "Opening", "duration_seconds": 134}]})
+    catalogue.write_text(json.dumps(data))
+    with _client_for(catalogue, []) as client:
+        result = client.post("/hall-app/api/ai/compare-card", json={"album_ids": ["album-1", "other"]}).json()
+        guide = client.post("/hall-app/api/ai/guide", json={"album_id": "other"}).json()
+    assert not result["ai_used"] and "Opening" in result["verdict"]
+    assert "Synthetic Artist 2:03" in result["verdict"] and "Second Group 2:14" in result["verdict"]
+    assert all(value in guide["guide"] for value in ["Second Group", "Opening", "2:14"])
