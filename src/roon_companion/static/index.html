@@ -1090,20 +1090,23 @@ input[type="range"]::-webkit-slider-thumb {
 .mood-name { font-size: 15px; font-weight: 800; color: #fff; margin-top: 8px; }
 .mood-sub { font-size: 11px; color: rgba(255,255,255,0.78); margin-top: 2px; }
 
-/* International Live Radio Cards in 随心听 (decluttered: no nested border badges) */
+/* Live Radio */
+.live-radio-hint { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .live-radio-grid {
   display: grid; grid-template-columns: 1fr; gap: 7px;
   flex: 1; grid-auto-rows: 1fr;
 }
 @media (min-width: 480px) { .live-radio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .radio-st-card {
-  display: flex; align-items: center;
+  display: flex; align-items: center; color: var(--text); font: inherit;
   padding: 9px 10px; border-radius: 13px;
   background: rgba(255,255,255,0.038); border: 1px solid transparent;
   cursor: pointer; text-align: left; transition: transform 0.12s, border-color 0.2s, background 0.2s;
   min-width: 0; min-height: 62px;
 }
 .radio-st-card > * + * { margin-left: 9px; }
+.radio-st-card.unadded, .radio-st-card.unadded .radio-st-name { color: var(--muted); }
+.radio-st-add { color: var(--gold); font-weight: 600; }
 .radio-st-card:active { transform: scale(0.98); background: var(--glass-hi); }
 .radio-st-card.playing {
   border-color: rgba(229,190,103,0.62);
@@ -1113,13 +1116,14 @@ input[type="range"]::-webkit-slider-thumb {
   width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex-shrink: 0;
   background: rgba(255,255,255,0.06);
 }
+.radio-st-placeholder { display: flex; align-items: center; justify-content: center; }
 .radio-st-meta { flex: 1; min-width: 0; }
 .radio-st-name {
   font-size: 12.5px; font-weight: 600; color: var(--text); line-height: 1.28;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .radio-st-sub {
-  font-size: 11px; color: var(--muted); margin-top: 2px;
+  display: block; font-size: 11px; color: var(--muted); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .radio-st-fmt { font-weight: 700; color: var(--muted); }
@@ -1706,8 +1710,10 @@ pre.yaml {
   color: var(--text); font-size: 13px; font-weight: 600;
   box-shadow: 0 12px 32px rgba(0,0,0,0.55);
   opacity: 0; pointer-events: none; transition: all 0.25s ease;
-  max-width: 88vw; text-align: center;
+  width: max-content; max-width: 88vw; text-align: center;
+  white-space: pre-line; overflow-wrap: break-word; line-height: 1.4;
 }
+#toast.multiline { border-radius: 16px; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* Night Dimmer Overlay for Always-On iPad */
@@ -2530,7 +2536,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
         </div>
       </div>
 
-      <!-- Row 1 Left: International Online Hi-Fi Live Radio Stations -->
+      <!-- Row 1 Left: Live Radio -->
       <div class="card" id="liveRadioCard">
         <div class="sec-head" style="margin-top:0">
           <div class="sec-title"><span id="liveRadioTitle">在线电台</span> <span id="liveRadioCnt" class="sec-sub" aria-live="polite"></span></div>
@@ -2538,6 +2544,7 @@ html[data-theme="light"] .tr-st.miss { background: rgba(36,138,61,0.12); color: 
             <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-refresh"/></svg>
           </button>
         </div>
+        <p id="liveRadioHint" class="live-radio-hint" hidden></p>
         <div id="liveRadioGrid" class="live-radio-grid">
           <div style="font-size:12px;color:var(--muted);padding:8px 2px">正在载入电台...</div>
         </div>
@@ -3545,9 +3552,10 @@ function cycleDim() {
 }
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, duration = 2600) {
   const el = $('toast'); el.textContent = msg; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  el.classList.toggle('multiline', el.textContent.indexOf('\n') >= 0);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), duration);
 }
 
 let tabAuthToken = '';
@@ -6146,41 +6154,52 @@ async function playDailyTrack(trackOrTitle, album) {
   toast(r && r.ok ? `正在播放：${dispName}` : ((r && r.message) || '播放失败'));
 }
 
-/* --- TAB 2: INTERNATIONAL LIVE RADIO + NATIVE RADIO + MOODS + DJ --- */
+/* --- TAB 2: LIVE RADIO + NATIVE RADIO + MOODS + DJ --- */
 async function loadLiveRadio(showToastMsg) {
   try {
     const r = await api('/api/live_radio/current');
     _liveStations = (r && r.stations) || [];
     _liveLoadedOnce = true;
     if ($('liveRadioCnt')) $('liveRadioCnt').textContent = String(_liveStations.length);
-    renderLiveRadioGrid();
-    if (showToastMsg) toast(`已刷新 ${_liveStations.length} 个国际在线电台`);
+    renderLiveRadioGrid(r && r.ready_count);
+    if (showToastMsg) toast(L('已刷新在线电台', 'Live Radio refreshed'));
   } catch (e) {
-    if (showToastMsg) toast('加载国际电台列表失败');
+    if (showToastMsg) toast(L('加载在线电台失败', 'Could not load Live Radio'));
   }
 }
 
-function renderLiveRadioGrid() {
+function renderLiveRadioGrid(readyCount) {
   const el = $('liveRadioGrid');
   if (!el) return;
+  const hint = $('liveRadioHint');
+  if (hint) {
+    const noneReady = typeof readyCount === 'number' ? readyCount === 0 :
+      _liveStations.every(st => st.in_roon === false);
+    hint.hidden = !(noneReady && _liveStations.some(st => st.in_roon === false));
+    hint.textContent = L('自动显示 My Live Radio 电台。点预设复制网址，在 Roon 添加一次即可。',
+      'My Live Radio syncs here. Tap to copy a preset URL. Add it once in Roon.');
+  }
   if (!_liveStations.length) {
-    el.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 2px">暂无已配置在线电台</div>';
+    el.innerHTML = '<div class="live-radio-hint">' + L('暂无在线电台', 'No live stations') + '</div>';
     return;
   }
   el.innerHTML = _liveStations.map((st, i) => {
+    const unadded = st.in_roon === false;
+    const addTag = unadded ? '<span class="radio-st-add">' + L('待添加', 'Add in Roon') + '</span> · ' : '';
     const bdg = st.badge || 'LIVE';
     const isFlac = /flac|lossless/i.test(bdg);
     const fmtShort = isFlac ? 'FLAC' : (/aac/i.test(bdg) ? 'AAC' : (/256k/i.test(bdg) ? '256K' : 'LIVE'));
     const cov = st.cover_url || st.local_cover_url || '';
     const fbAttr = st.local_cover_url ? ` onerror="if(this.dataset.fb){this.onerror=null;this.src=this.dataset.fb;}" data-fb="${esc(assetUrl(st.local_cover_url))}"` : '';
     return `
-      <div class="radio-st-card" data-live-idx="${i}" onclick="playLiveRadioIdx(${i})">
-        ${cov ? `<img class="radio-st-cov" loading="lazy" src="${esc(assetUrl(cov))}"${fbAttr} alt="">` : '<div class="radio-st-cov" style="display:flex;align-items:center;justify-content:center;font-size:16px">◉</div>'}
-        <div class="radio-st-meta">
-          <div class="radio-st-name">${esc(st.display_title || st.title || st.brand)}</div>
-          <div class="radio-st-sub"><span class="radio-st-fmt ${isFlac ? 'flac' : ''}">${esc(fmtShort)}</span>${st.tagline ? ' · ' + esc(st.tagline) : ''}</div>
-        </div>
-      </div>
+      <button type="button" class="radio-st-card${unadded ? ' unadded' : ''}" data-live-idx="${i}" onclick="playLiveRadioIdx(${i})">
+        ${cov ? `<img class="radio-st-cov" loading="lazy" src="${esc(assetUrl(cov))}"${fbAttr} alt="">` :
+          `<span class="radio-st-cov radio-st-placeholder">${actionIconSvg(unadded ? 'copy' : 'mic', false)}</span>`}
+        <span class="radio-st-meta">
+          <span class="radio-st-name">${esc(st.display_title || st.title || st.brand)}</span>
+          <span class="radio-st-sub">${addTag}<span class="radio-st-fmt ${isFlac && !unadded ? 'flac' : ''}">${esc(fmtShort)}</span>${st.tagline ? ' · ' + esc(st.tagline) : ''}</span>
+        </span>
+      </button>
     `;
   }).join('');
   highlightPlayingLiveStation();
@@ -6190,27 +6209,47 @@ function highlightPlayingLiveStation() {
   const cur = getZone();
   const np = cur && cur.now_playing;
   const combo = np ? ((np.title || '') + ' ' + (np.artist || '') + ' ' + (np.album || '')).toLowerCase() : '';
+  let playing = -1;
+  let longest = 0;
+  _liveStations.forEach((st, i) => {
+    const title = (st.roon_title || st.title || '').trim().toLowerCase();
+    if (st.in_roon !== false && title.length > longest && combo.indexOf(title) >= 0) {
+      playing = i;
+      longest = title.length;
+    }
+  });
   document.querySelectorAll('.radio-st-card').forEach(card => {
     const idx = Number(card.getAttribute('data-live-idx'));
-    const st = _liveStations[idx];
-    const match = !!(st && combo && (
-      combo.indexOf((st.title || '').toLowerCase()) >= 0 ||
-      (st.brand && combo.indexOf(st.brand.toLowerCase()) >= 0)
-    ));
-    card.classList.toggle('playing', match);
+    card.classList.toggle('playing', idx === playing);
   });
 }
 
 async function playLiveRadioIdx(i) {
   const st = _liveStations[i];
   if (!st) return;
-  const cur = getZone();
-  toast(`正在连接国际电台：${st.title}...`);
+  const name = st.display_title || st.title;
+  if (st.in_roon === false) {
+    const steps = L('在 Roon 的 My Live Radio → + Add station（添加电台）中保存，再回到这里点刷新。',
+      'Save it in Roon under My Live Radio → + Add station, then tap Refresh here.');
+    if (!st.url) {
+      toast(L(`「${name}」未提供播放地址。`, `No stream URL for ${name}.`) + '\n' + steps, 8000);
+      return;
+    }
+    const copied = await writeClipboardText(st.url);
+    const message = copied ?
+      L(`已复制「${name}」的播放地址`, `Copied the stream URL for ${name}`) :
+      L(`请手动复制「${name}」的播放地址`, `Copy the stream URL for ${name} manually`);
+    toast(message + '\n' + st.url + '\n' + steps, 8000);
+    if (!copied && typeof window.prompt === 'function') window.prompt(message + '\n' + steps, st.url);
+    return;
+  }
+  toast(L(`正在连接「${name}」…`, `Connecting to ${name}…`));
+  const failed = L('启动电台失败', 'Could not start the station');
   try {
-    const r = await api('/api/live_radio/play', { zone_id: playbackZoneId(), title: st.title });
-    toast((r && r.message) || (r && r.ok ? `正在收听：${st.title}` : '启动电台失败'));
+    const r = await api('/api/live_radio/play', { zone_id: playbackZoneId(), title: st.roon_title || st.title });
+    toast(r && r.ok ? L(`正在收听「${name}」`, `Playing ${name}`) : ((r && r.message) || failed));
   } catch (e) {
-    handleControlError(e, '启动电台失败');
+    handleControlError(e, failed);
   }
 }
 
@@ -7469,15 +7508,32 @@ async function replayRecent(item) {
 function copyShortcutIdx(i) {
   if (_shortcutItems[i]) copyText(_shortcutItems[i][1], _shortcutItems[i][0]);
 }
-function copyText(txt, label) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).then(() => toast(`已复制：${label || txt}`)).catch(() => fallbackCopy(txt, label));
-  } else fallbackCopy(txt, label);
+async function writeClipboardText(txt) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  } catch (e) { /* Try the selection-based method on older or restricted browsers. */ }
+  if (!document.execCommand) return false;
+  const ta = document.createElement('textarea');
+  ta.value = txt;
+  ta.readOnly = true;
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.appendChild(ta);
+  try {
+    ta.select();
+    ta.setSelectionRange(0, txt.length);
+    return document.execCommand('copy');
+  } catch (e) {
+    return false;
+  } finally {
+    document.body.removeChild(ta);
+  }
 }
-function fallbackCopy(txt, label) {
-  const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta);
-  ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-  toast(`已复制：${label || txt}`);
+async function copyText(txt, label) {
+  if (await writeClipboardText(txt)) toast(L('已复制：', 'Copied ') + (label || txt));
+  else window.prompt(L('请手动复制', 'Copy manually'), txt);
 }
 async function refreshLib() {
   await api('/api/library/refresh', {});
@@ -7962,6 +8018,7 @@ function applyUiLanguage() {
   var lang = getUiLang();
   document.documentElement.lang = (lang === 'en') ? 'en' : 'zh-CN';
   updateActionIconLabels();
+  if (_liveLoadedOnce) renderLiveRadioGrid();
   if ($('qTitle')) $('qTitle').textContent = L('播放队列', 'Queue');
   if ($('ipTabQueueLbl')) $('ipTabQueueLbl').textContent = L('播放队列', 'Queue');
   document.title = (lang === 'en') ? 'Roon Companion' : 'Roon 离线全能伴侣';

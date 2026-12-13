@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 · 2026-12-13
+
+- Show stations saved in Roon’s My Live Radio first. Play them by their Roon titles, keeping different mixes from the same broadcaster separate.
+- Tap a preset marked **Add in Roon** to copy its stream URL. If the browser blocks copying, the URL is available to copy manually. Save the station in Roon, then refresh Live Radio.
+- Recognize Chinese and legacy Internet Radio menus and the Chinese **立即播放** action.
+- Add Radio Paradise Global Mix, bringing the public Live Radio presets to 11.
+- Use `tools/roon_radio_manager.py` to list stations and generate 800×800 JPEG covers on any OS, or batch-import missing stations with covers on macOS.
+
 ## 1.4.0 · 2026-12-13
 
 - Match lyrics, timing edits and audio specs to the selected recording on multi-version albums. Show the composer in track info and explain how to reconnect an offline music library.

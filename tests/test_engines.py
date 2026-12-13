@@ -254,7 +254,7 @@ def test_app_pwa_manifest_and_extended_endpoints():
 
         live = client.get("/api/live_radio/current")
         assert live.status_code == 200
-        assert len(live.json()["stations"]) == 10
+        assert len(live.json()["stations"]) == 11
 
         native = client.get("/api/native_radio/status")
         assert native.status_code == 200

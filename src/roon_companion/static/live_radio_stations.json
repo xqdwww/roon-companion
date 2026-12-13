@@ -28,6 +28,20 @@
     ]
   },
   {
+    "id": "rp_global",
+    "name": "Radio Paradise 世界音乐无损",
+    "display_title": "Global Mix · Radio Paradise",
+    "url": "http://stream.radioparadise.com/global-flacm",
+    "brand": "RADIO PARADISE",
+    "tagline": "世界音乐融合 · Radio Paradise",
+    "badge": "FLAC LOSSLESS",
+    "colors": [
+      "#0f2419",
+      "#1e5631",
+      "#86efac"
+    ]
+  },
+  {
     "id": "naim_radio",
     "name": "Naim Radio 无损综合",
     "url": "http://mscp3.live-streams.nl:8360/flac.flac",

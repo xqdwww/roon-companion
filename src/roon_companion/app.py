@@ -17,6 +17,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager, closing
 from itertools import count
 from pathlib import Path
@@ -33,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .ai_client import list_ai_presets, reset_ai_circuit, test_ai_connection
-from .bridge import MOOD_SCENES, BrowseAmbiguity, RoonBridge, group_album_search_results
+from .bridge import MOOD_SCENES, BrowseAmbiguity, RoonBridge, group_album_search_results, nfc
 from .classical_search import ClassicalSearchIndex
 from .companion_features import CompanionFeaturesEngine
 from .config import Config, env_locked_settings, load_config
@@ -327,6 +328,51 @@ def _genre_matches_profile(target_genre: str, prof: dict) -> bool:
             return True
         return False
     return True
+
+
+def _live_radio_card(preset: dict, station: dict | None) -> dict:
+    roon_title = station["title"] if station is not None else ""
+    title = (preset.get("name") or "").strip() or roon_title
+    image_key = (station or {}).get("image_key") or ""
+    return {
+        "id": preset.get("id") or "",
+        "title": title,
+        "roon_title": roon_title,
+        "display_title": preset.get("display_title") or title,
+        "brand": preset.get("brand") or title,
+        "tagline": preset.get("tagline") or "",
+        "badge": preset.get("badge") or "LIVE RADIO",
+        "colors": preset.get("colors") or ["#14151c", "#26384d", "#e6bf67"],
+        "url": preset.get("url") or "",
+        "image_key": image_key,
+        "cover_url": f"/api/cover/{image_key}?size=240" if image_key else "",
+        "in_roon": station is not None,
+    }
+
+
+def _merge_live_radio_stations(configured: list[dict], live: list[dict]) -> list[dict]:
+    unmatched = dict(enumerate(live))
+    by_title = defaultdict(deque)
+    for idx, station in unmatched.items():
+        by_title[nfc(station["title"]).strip().casefold()].append(idx)
+
+    # Reserve exact names across all presets before trying any display titles.
+    matches = {}
+    for field in ("name", "display_title"):
+        for idx, preset in enumerate(configured):
+            key = nfc(preset.get(field)).strip().casefold()
+            if idx not in matches and key and by_title.get(key):
+                matches[idx] = unmatched.pop(by_title[key].popleft())
+
+    ready, unadded = [], []
+    for idx, preset in enumerate(configured):
+        card = _live_radio_card(preset, matches.get(idx))
+        (ready if card["in_roon"] else unadded).append(card)
+    for station in unmatched.values():
+        card = _live_radio_card({"tagline": station.get("subtitle"), "badge": "MY LIVE RADIO"}, station)
+        card["from_roon"] = True
+        ready.append(card)
+    return ready + unadded
 
 
 def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -> FastAPI:
@@ -1300,28 +1346,13 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
                 configured = json.loads(cfg_file.read_text(encoding="utf-8"))
             except Exception:
                 configured = []
-        live_by_name = {x["title"].strip().lower(): x for x in live if x.get("title")}
-        merged = []
-        for c in configured:
-            nm = (c.get("name") or "").strip()
-            lv = live_by_name.get(nm.lower())
-            ikey = lv["image_key"] if (lv and lv.get("image_key")) else ""
-            merged.append(
-                {
-                    "id": c.get("id") or "",
-                    "title": nm,
-                    "display_title": c.get("display_title") or nm,
-                    "brand": c.get("brand") or nm,
-                    "tagline": c.get("tagline") or "",
-                    "badge": c.get("badge") or "LIVE RADIO",
-                    "colors": c.get("colors") or ["#14151c", "#26384d", "#e6bf67"],
-                    "url": c.get("url") or "",
-                    "image_key": ikey,
-                    "cover_url": f"/api/cover/{ikey}?size=240" if ikey else "",
-                    "in_roon": bool(lv),
-                }
-            )
-        return {"live": live, "configured": configured, "stations": merged}
+        merged = _merge_live_radio_stations(configured, live)
+        return {
+            "live": live,
+            "configured": configured,
+            "stations": merged,
+            "ready_count": sum(1 for x in merged if x["in_roon"]),
+        }
 
     @app.post("/api/live_radio/play")
     async def api_live_radio_play(req: Request):

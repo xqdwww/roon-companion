@@ -165,6 +165,10 @@ def nfc(s: str | None) -> str:
     return unicodedata.normalize("NFC", s or "")
 
 
+def _find_live_radio_root(root: list[dict]) -> dict | None:
+    titles = {"my live radio", "internet radio", "我的网络电台", "我的实时电台"}
+    return next((x for x in root if nfc(x.get("title")).strip().casefold() in titles), None)
+
 
 class BrowseAmbiguity(ValueError):
     """Several releases or tracks still match the visible selection."""
@@ -1870,7 +1874,7 @@ class RoonBridge:
             try:
                 self.api.browse_browse({"hierarchy": "browse", "pop_all": True})
                 root = self._load_all_browse("browse")
-                node = next((x for x in root if x.get("title") == "My Live Radio"), None)
+                node = _find_live_radio_root(root)
                 if not node:
                     return []
                 self.api.browse_browse({"hierarchy": "browse", "item_key": node["item_key"]})
@@ -1883,7 +1887,7 @@ class RoonBridge:
                         "hint": x.get("hint") or "",
                     }
                     for x in items
-                    if x.get("title") and x.get("title") != "No Results"
+                    if nfc(x.get("title")).strip().casefold() not in {"", "no results"}
                 ]
             except Exception:
                 return []
@@ -1899,102 +1903,53 @@ class RoonBridge:
                     {"hierarchy": "browse", "pop_all": True, "zone_or_output_id": zid}
                 )
                 root = self._load_all_browse("browse", zid)
-                node = next((x for x in root if nfc(x.get("title")) == "My Live Radio"), None)
+                node = _find_live_radio_root(root)
                 if not node:
                     return False, "未在 Roon 找到 My Live Radio"
                 self.api.browse_browse(
                     {"hierarchy": "browse", "item_key": node["item_key"], "zone_or_output_id": zid}
                 )
                 items = self._load_all_browse("browse", zid)
-                want = nfc(station_title).strip().lower()
-                hit = next(
-                    (x for x in items if nfc(x.get("title")).strip().lower() == want), None
-                )
-                if not hit:
-                    hit = next(
-                        (
-                            x
-                            for x in items
-                            if want in nfc(x.get("title")).lower()
-                            or nfc(x.get("title")).lower() in want
-                        ),
-                        None,
-                    )
+                want = nfc(station_title).strip().casefold()
+                hit = partial = None
+                for item in items:
+                    title = nfc(item.get("title")).strip().casefold()
+                    if not title or not want or title == "no results":
+                        continue
+                    if title == want:
+                        hit = item
+                        break
+                    if partial is None and (want in title or title in want):
+                        partial = item
+                hit = hit or partial
                 if not hit:
                     return False, f"未在 My Live Radio 找到电台：{station_title}"
-                res = (
-                    self.api.browse_browse(
-                        {"hierarchy": "browse", "item_key": hit["item_key"], "zone_or_output_id": zid}
-                    )
-                    or {}
-                )
-                if res.get("action") in ("list", "replace_item"):
-                    sub = self._load_all_browse("browse", zid)
-                    act = next(
-                        (
-                            x
-                            for x in sub
-                            if "play now" in nfc(x.get("title")).lower()
-                            or nfc(x.get("title")).strip().lower() == "play"
-                        ),
-                        None,
-                    )
-                    if not act:
-                        al = next((x for x in sub if x.get("hint") == "action_list"), None)
-                        if al:
-                            res2 = (
-                                self.api.browse_browse(
-                                    {
-                                        "hierarchy": "browse",
-                                        "item_key": al["item_key"],
-                                        "zone_or_output_id": zid,
-                                    }
-                                )
-                                or {}
-                            )
-                            if res2.get("action") in ("list", "replace_item"):
-                                sub2 = self._load_all_browse("browse", zid)
-                                act = next(
-                                    (
-                                        x
-                                        for x in sub2
-                                        if "play now" in nfc(x.get("title")).lower()
-                                        or x.get("hint") == "action"
-                                    ),
-                                    sub2[0] if sub2 else None,
-                                )
-                        elif sub:
-                            act = next((x for x in sub if x.get("hint") == "action"), sub[0])
-                    if act:
-                        res3 = (
-                            self.api.browse_browse(
-                                {
-                                    "hierarchy": "browse",
-                                    "item_key": act["item_key"],
-                                    "zone_or_output_id": zid,
-                                }
-                            )
-                            or {}
-                        )
-                        if res3.get("action") in ("list", "replace_item"):
-                            sub3 = self._load_all_browse("browse", zid)
-                            act3 = next(
-                                (
-                                    x
-                                    for x in sub3
-                                    if "play now" in nfc(x.get("title")).lower()
-                                    or x.get("hint") == "action"
-                                ),
-                                sub3[0] if sub3 else None,
-                            )
-                            if act3:
-                                self.api.browse_browse(
-                                    {
-                                        "hierarchy": "browse",
-                                        "item_key": act3["item_key"],
-                                        "zone_or_output_id": zid,
-                                    }
-                                )
+
+                def open_item(item):
+                    return self.api.browse_browse(
+                        {"hierarchy": "browse", "item_key": item["item_key"], "zone_or_output_id": zid}
+                    ) or {}
+
+                reply = open_item(hit)
+                # Roon may play directly or open nested action menus. Never pick an
+                # arbitrary action (e.g. Queue) just because it comes first.
+                for _ in range(3):
+                    if reply.get("action") not in ("list", "replace_item"):
+                        break
+                    actions = self._load_all_browse("browse", zid)
+                    action = None
+                    for item in actions:
+                        label = nfc(item.get("title")).strip().casefold()
+                        if label in {"play now", "play", "立即播放"} or label.startswith("play now "):
+                            action = item
+                            break
+                        if action is None and item.get("hint") == "action_list":
+                            action = item
+                    if not action:
+                        return False, f"未找到电台的播放操作：{station_title}"
+                    reply = open_item(action)
+                if reply.get("action") in ("list", "replace_item"):
+                    return False, f"未找到电台的播放操作：{station_title}"
                 self._queue_generation[zid] = self._queue_generation.get(zid, 0) + 1
                 self._finite_zones.discard(zid)
                 self._emit_state()

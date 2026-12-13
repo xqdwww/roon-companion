@@ -639,3 +639,123 @@ test('the remote can retry a protected request in memory when tab storage throws
   assert.equal((await context.api('/api/state')).ok, true);
   assert.deepEqual(headers, [undefined, 'Bearer sample', 'Bearer sample']);
 });
+
+function liveRadioFixture(lang) {
+  const nodes = {liveRadioCnt:{}, liveRadioGrid:{}, liveRadioHint:{hidden:true}};
+  const posts = [], copied = [], toasts = [], prompts = [];
+  const context = vm.createContext({
+    $:id => nodes[id], L:(zh,en) => lang === 'zh' ? zh : en,
+    getZone:() => null, playbackZoneId:() => 'room', assetUrl:value => value,
+    document:{querySelectorAll:() => []},
+    navigator:{clipboard:{writeText:async text => { copied.push(text); }}},
+    window:{prompt:(text, value) => prompts.push([text, value])},
+    toast:text => toasts.push(text),
+    api:async (url, body) => {
+      if (url === '/api/live_radio/current') return context.response;
+      posts.push([url, body.zone_id, body.title]);
+      return {ok:true};
+    },
+  });
+  vm.runInContext(
+    extract(index, 'const esc =', 'const fmtTime =') +
+    extract(index, 'let _liveStations =', 'let _nativeStations =') +
+    extract(index, 'function actionIconSvg(', 'function stationIcon(') +
+    extract(index, 'async function loadLiveRadio(', 'function toggleNativeStations(') +
+    extract(index, 'async function writeClipboardText(', 'async function refreshLib('), context);
+  async function load(response) {
+    context.response = response;
+    await context.loadLiveRadio(false);
+  }
+  function click(i) {
+    const handlers = nodes.liveRadioGrid.innerHTML.match(/onclick="[^"]+"/g);
+    assert.equal(handlers[i], 'onclick="playLiveRadioIdx(' + i + ')"');
+    return vm.runInContext(handlers[i].slice(9, -1), context);
+  }
+  return {nodes, posts, copied, toasts, prompts, context, load, click};
+}
+
+test('Live Radio clicks play the Roon title, the saved title or a legacy entry in the active room', async () => {
+  const radio = liveRadioFixture('en');
+  const title = 'Mix "A" & <B>';
+  await radio.load({stations:[
+    {title:'Main', roon_title:title, display_title:title, in_roon:true},
+    {title:'BBC Radio 3', in_roon:true},
+    {title:'Legacy'},
+  ]});
+  assert.match(radio.nodes.liveRadioGrid.innerHTML, /Mix &quot;A&quot; &amp; &lt;B&gt;/);
+  for (let i = 0; i < 3; i++) await radio.click(i);
+  assert.deepEqual(radio.posts, [title, 'BBC Radio 3', 'Legacy'].map(name =>
+    ['/api/live_radio/play', 'room', name]));
+  assert.deepEqual(radio.copied, []);
+  assert.equal(radio.nodes.liveRadioHint.hidden, true);
+});
+
+const livePreset = {title:'Mellow Mix', url:'https://example.invalid/live?a=1&b=2', in_roon:false};
+
+test('Live Radio highlights only the saved mix when station names overlap', async () => {
+  const radio = liveRadioFixture('en');
+  const playing = [];
+  const stations = [
+    {title:'Radio Paradise', in_roon:true},
+    {title:'Main', roon_title:'Main Mix · Radio Paradise', brand:'RADIO PARADISE', in_roon:true},
+    {title:'Mellow', brand:'RADIO PARADISE', in_roon:false},
+  ];
+  radio.context.getZone = () => ({now_playing:{artist:'Main Mix · Radio Paradise'}});
+  radio.context.document.querySelectorAll = () => stations.map((_, i) => ({
+    getAttribute:() => String(i), classList:{toggle:(name, on) => { if (on) playing.push(i); }},
+  }));
+  await radio.load({stations, ready_count:2});
+  assert.deepEqual(playing, [1]);
+});
+
+for (const lang of ['en', 'zh']) {
+  test('Live Radio copies unadded presets and hides the first-use hint on refresh (' + lang + ')', async () => {
+    const radio = liveRadioFixture(lang);
+    const hint = radio.nodes.liveRadioHint;
+    await radio.load({ready_count:0, stations:[livePreset]});
+    assert.equal(hint.hidden, false);
+    assert.match(hint.textContent, /My Live Radio/);
+    assert.match(hint.textContent, lang === 'zh' ? /复制/ : /copy/);
+    assert.match(radio.nodes.liveRadioGrid.innerHTML, /radio-st-card unadded/);
+    assert.match(radio.nodes.liveRadioGrid.innerHTML, lang === 'zh' ? /待添加/ : /Add in Roon/);
+    await radio.click(0);
+    assert.deepEqual(radio.posts, []);
+    assert.deepEqual(radio.copied, [livePreset.url]);
+    assert.deepEqual(radio.prompts, []);
+    const message = radio.toasts[0];
+    assert.ok(message.includes(livePreset.title) && message.includes(livePreset.url));
+    assert.match(message, /My Live Radio → \+ Add station/);
+    assert.match(message, lang === 'zh' ? /已复制.*刷新/s : /Copied.*Refresh/s);
+    await radio.load({ready_count:1, stations:[{title:'BBC Radio 3', in_roon:true}, livePreset]});
+    assert.equal(hint.hidden, true);
+    await radio.load({ready_count:0, stations:[]});
+    assert.equal(hint.hidden, true);
+  });
+}
+
+test('Live Radio uses a temporary selection without Clipboard API and offers manual copy on denial', async () => {
+  const radio = liveRadioFixture('en');
+  const doc = radio.context.document;
+  let field;
+  doc.createElement = () => ({style:{}, select() {}, setSelectionRange() {}});
+  doc.body = {
+    appendChild:el => { field = el; },
+    removeChild:el => { assert.equal(field, el); field = null; },
+  };
+  const commands = [];
+  doc.execCommand = name => { commands.push([name, field.value]); return true; };
+  delete radio.context.navigator.clipboard;
+  await radio.load({ready_count:0, stations:[livePreset]});
+  await radio.click(0);
+  assert.deepEqual(commands, [['copy', livePreset.url]]);
+  assert.equal(field, null);
+  assert.match(radio.toasts[0], /Copied/);
+  radio.context.navigator.clipboard = {writeText:async () => { throw new Error('denied'); }};
+  doc.execCommand = () => false;
+  await radio.click(0);
+  assert.equal(field, null);
+  assert.equal(radio.prompts[0][1], livePreset.url);
+  assert.match(radio.toasts[1], /manually/);
+  assert.ok(radio.toasts[1].includes(livePreset.url));
+  assert.deepEqual(radio.posts, []);
+});

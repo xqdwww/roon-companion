@@ -31,7 +31,7 @@ Roon Companion 运行在自己的电脑上，连接 Roon Server。点顶栏的 �
 
 截图使用虚构的曲库、封面、歌词和音区。
 
-[发行版本](https://github.com/xqdwww/roon-companion/releases) · [1.4.0 更新记录](CHANGELOG.md#140--2026-12-13)
+[发行版本](https://github.com/xqdwww/roon-companion/releases) · [1.4.1 更新记录](CHANGELOG.md#141--2026-12-13)
 
 ---
 
@@ -83,9 +83,9 @@ cp config.example.json config.json
 
 | 层级 | 所需条件 | 可用能力 |
 | --- | --- | --- |
-| **1. 核心遥控** *(开箱即用)* | 仅需连接 Roon Core | 多音区播控、队列管理、全局与分设备音量上限、安全音区选择、渐弱睡眠定时、音乐闹钟、OLED 黑胶副屏、深浅色主题、iOS 快捷指令单链接口（`/api/quick/*`） |
+| **1. 核心遥控** *(开箱即用)* | 仅需连接 Roon Core | 多音区播控、在线电台、队列管理、全局与分设备音量上限、安全音区选择、渐弱睡眠定时、音乐闹钟、OLED 黑胶副屏、深浅色主题、iOS 快捷指令单链接口（`/api/quick/*`） |
 | **2. 本地曲库增强** *(可选)* | 配置 `music_root` | 内嵌歌词与校时、更正（FLAC/MP4/MP3/DSF）、本地母带规格与随碟 PDF 册查看、6 维离线智能整专电台、12 个原生 `.m3u8` 轮换歌单、中英双语古典检索引擎、每日一碟取证、可选古典/爵士音乐厅（`/hall-app/`） |
-| **3. 联网与 AI 接口** *(可选，网页 `⚙ 设置` 配置)* | 在设置弹窗中按需开启 | 统一 AI 接口（OpenAI / Anthropic Claude / Google Gemini / DeepSeek / OpenRouter / Ollama / 通用 OpenAI 兼容网关）、8 平台网络音乐库（Apple Music / 网易云音乐 / Deezer / Spotify / Tidal / Qobuz / QQ 音乐 / 自定义模板）、LRCLIB/网易云歌词补全、自动刷新双语 AI 翻译、精选无损网络电台 |
+| **3. 联网与 AI 接口** *(可选，网页 `⚙ 设置` 配置)* | 在设置弹窗中按需开启 | 统一 AI 接口（OpenAI / Anthropic Claude / Google Gemini / DeepSeek / OpenRouter / Ollama / 通用 OpenAI 兼容网关）、8 平台网络音乐库（Apple Music / 网易云音乐 / Deezer / Spotify / Tidal / Qobuz / QQ 音乐 / 自定义模板）、LRCLIB/网易云歌词补全、自动刷新双语 AI 翻译 |
 
 ---
 
@@ -96,12 +96,33 @@ cp config.example.json config.json
 - **统一设置中心（`⚙ 设置`）**：4 组运行时配置（**AI 接口**、**网络曲库**、**播放与外观**、**系统状态**）以 `0600` 原子写入 `state_dir/runtime_settings.json`，改完即时热生效；提供一键连通性测试、密钥脱敏、SSRF URL 校验与切换主机防密钥外泄保护。
 - **中英双语古典与全库搜索**：跨艺术家、作曲家、专辑与单曲统一检索，支持中英古典作品简称展开（如 `贝多芬第九`、`自新大陆`、`莫扎特20`、`肖邦夜曲`）、41 标准流派探索、最近入库封面墙及可复用筛选书签。搜索结果显示时长，并兼容第三幕与 Act III 等幕次写法。
 - **红心同步与红心电台** — 伴侣读取 Roon 的 `最爱` 与 `Favorites` 歌单和标签，并导出 M3U8 供 Roon 扫描。将 `music_root` 和可选的 `music_zones` 配置为 Roon 监视的目录。红心电台每轮从一个分区轮换最多 60 首。在「我的」点击「同步红心」即可立即重新导入和导出。
-- **智能整专电台与 12 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、12 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`），写入带回退备份。播前最多预览 5 张专辑，可立即播放、排队或下一首播。无损书签仅接受所有已索引曲目均确认无损的发行。另有 10 个精选无损网络电台（Radio Paradise FLAC、Naim、FIP、Cinemix、SomaFM、KEXP）。
+- **智能整专电台与 12 个本地原生歌单**：基于 6 维声场与情绪亲和度的离线自动续播（`smart_radio.py`）、12 个自动防重复轮换的 `.m3u8` 原生歌单（`radio_playlists.py`），写入带回退备份。播前最多预览 5 张专辑，可立即播放、排队或下一首播。无损书签仅接受所有已索引曲目均确认无损的发行。
+- **在线电台** — 打开「随心听 → 在线电台」，即可播放 Roon「My Live Radio」中已保存的电台。已保存的电台排在前面，另有 [11 个内置公共 Hi-Fi 电台可手动或批量导入](#在线电台导入)。
 - **关灯以后** — 将 `lights_out_playlist` 指向自己的 UTF-8 M3U8 文件即可增加一个电台。每行填写一条相对于 `music_root` 的路径，可跨已配置的分区。电台列表与播放队列共用已索引且可用的曲目，按文件顺序播放。
 - **每日一碟导赏与听歌品味动向**：每日精选专辑与本地母带规格/演职员取证（`daily_album.py`）、近期听歌趋势与库外同脉络探索（`taste_analyzer.py`）、本周三条线索、路径沙箱隔离的随碟册预览，以及三步馆藏延伸漫游（`companion_features.py`）。
 - **可选古典与爵士音乐厅（`/hall-app/`）**：默认关闭（`CONCERT_HALL_ENABLED=false`）。用 `roon-companion scan-hall` 从本地目录生成 `catalogue.json` 即可启用独立或内嵌（`?embed=1`）浏览、多版本横向对比卡与双方案整作排单（支持单点替换）。馆藏可用性使用缓存，页面隐藏时暂停轮询，AI 离线时提供本地导聆。
 - **音区安全与稍后续听** — 全局和分设备音量上限覆盖实时调节与睡眠恢复。保存播放位置后可继续听；在「我的」查看伴侣红心、音乐厅计划与 Roon 歌单。
 - **只读 Roon 头像/封面审计工具**：附带 [`tools/roon_image_audit.py`](tools/roon_image_audit.py) 直接通过 Roon Extension API 扫描缺失头像与封面的艺人/作曲家/专辑，以及 [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md) 整理规范。
+
+## 在线电台导入
+
+Roon 官方 Extension API 无法直接添加电台。内置的 11 个公共 Hi-Fi 电台可逐个手动添加，也可在 macOS 上用工具操作 Roon 桌面端批量导入。
+
+**任意系统手动添加**。在「随心听 → 在线电台」中点标有「待添加」的卡片，复制播放地址。在 Roon 的「My Live Radio → + Add station（添加电台）」中粘贴并保存，再回到伴侣点「刷新」。
+
+**macOS 批量导入**。启动伴侣，在 Roon 桌面端打开「My Live Radio」，滚动到顶部并保持窗口位置不变。在「系统设置 → 隐私与安全性 → 辅助功能」中允许终端控制电脑。在仓库根目录执行以下命令。
+
+1. 首次运行 `python tools/roon_radio_manager.py --record`。按提示将鼠标移到 5 个目标位置，分别轻按 **Control**，再校准封面选择器。在选择器中打开 `~/.local/state/roon-companion/live_radio/stage/`。校准完成后取消测试弹窗，返回电台列表。
+2. 运行 `python tools/roon_radio_manager.py --add-all`。工具按名称和显示标题跳过已保存的电台，为每个新电台生成并上传 800×800 JPEG 封面。将鼠标移到屏幕左上角可急停。导入完成后回到伴侣点「刷新」。
+
+用 `--record-cover` 可单独重录封面选择器。无需封面时，给两条命令都加上 `--no-cover`。如果选择器看不到暂存目录，可用 `--state-dir` 为两条命令指定同一个可见目录。
+
+**Linux、Windows 和 macOS 均可预览**。可用 `--api` 指定伴侣服务地址。需要鉴权时，设置环境变量 `ROON_COMPANION_TOKEN`。
+
+```bash
+python tools/roon_radio_manager.py --list        # 查看电台及保存状态
+python tools/roon_radio_manager.py --gen-covers  # 将 JPEG 写入状态目录下的 covers/ 文件夹
+```
 
 ---
 
@@ -126,7 +147,7 @@ cp config.example.json config.json
 | `classical_guides_store` | `CLASSICAL_GUIDES_STORE` | `null` | 用户自行提供的 SQLite 古典导聆库路径 |
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | 可选 AI 服务商预设、端点、密钥与模型（未配置时自动走本地规则） |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | 默认网络曲库平台、区服及打开方式（`web` 网页 / `app_uri` 客户端 App） |
-| `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | 内置列表 | 可选自定义在线电台 JSON 文件路径 |
+| `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | 内置列表 | 可选的 JSON 文件路径，用于替换内置在线电台预设 |
 | `lights_out_playlist` | `ROON_LIGHTS_OUT_PLAYLIST` | `null` | 可选的「关灯以后」M3U8 歌单路径 |
 
 ### 局域网安全边界

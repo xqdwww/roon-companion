@@ -31,7 +31,7 @@ Roon Companion runs on your computer and connects to your Roon Server. Use the �
 
 Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
 
-[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.4.0 changelog](CHANGELOG.md#140--2026-12-13)
+[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.4.1 changelog](CHANGELOG.md#141--2026-12-13)
 
 ---
 
@@ -83,9 +83,9 @@ cp config.example.json config.json
 
 | Tier | What You Need | Features Unlocked |
 | --- | --- | --- |
-| **1. Core Remote** *(default)* | Roon Core only | Multi-zone playback, queue control, global and per-output volume ceilings, safe room selection, sleep timer fade-out, music alarms, OLED vinyl display, Warm Paper Light / Deep Slate Dark themes, iOS Shortcuts endpoints (`/api/quick/*`) |
+| **1. Core Remote** *(default)* | Roon Core only | Multi-zone playback, Live Radio, queue control, global and per-output volume ceilings, safe room selection, sleep timer fade-out, music alarms, OLED vinyl display, Warm Paper Light / Deep Slate Dark themes, iOS Shortcuts endpoints (`/api/quick/*`) |
 | **2. Local Library** *(optional)* | Set `music_root` | Embedded lyrics and timing/correction tools (FLAC/MP4/MP3/DSF), Hi-Fi recording specs & PDF booklet viewer, 6-dimension offline smart album radio, 12 curated local `.m3u8` stations, bilingual Chinese/English classical search, Daily Album audio forensics, optional Concert Hall (`/hall-app/`) |
-| **3. Online & AI Add-Ons** *(optional, in `⚙ Settings`)* | Toggle / configure in Web UI | Unified AI interface (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, OpenAI-compatible gateways), 8 online music catalog adapters (Apple Music, NetEase Cloud Music, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom), LRCLIB/NetEase lyrics fallback, live bilingual AI translation, curated Hi-Fi live radio |
+| **3. Online & AI Add-Ons** *(optional, in `⚙ Settings`)* | Toggle / configure in Web UI | Unified AI interface (OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama, OpenAI-compatible gateways), 8 online music catalog adapters (Apple Music, NetEase Cloud Music, Deezer, Spotify, Tidal, Qobuz, QQ Music, Custom), LRCLIB/NetEase lyrics fallback, live bilingual AI translation |
 
 ---
 
@@ -96,12 +96,33 @@ cp config.example.json config.json
 - **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
 - **Bilingual Classical & Omni-Search**: Unified search across Artists, Composers, Albums, and Tracks with Chinese/English classical shorthand expansion (e.g., `Beethoven 9`, `贝多芬第九`, `自新大陆`, `Chopin Nocturnes`), 41-genre explorer, Recently Added wall, and reusable filter bookmarks. Search includes recording lengths and recognizes act numbers such as Act III and 第三幕.
 - **Favorites sync and radio** — Companion reads the Roon `最爱` and `Favorites` playlists and tags. It exports Companion hearts as M3U8 playlists for Roon to scan. Set `music_root` and, when needed, `music_zones` to match watched storage directories. Favorites Radio rotates up to 60 tracks from a single configured partition per round. Use **Sync favorites** in Mine to import again and export now.
-- **Smart Album Radio & 12 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 12 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation and recoverable updates. Preview up to five releases, then play now, queue, or add next. Lossless bookmarks require every indexed track to be lossless. Also includes 10 curated online Hi-Fi radio streams (Radio Paradise FLAC, Naim, FIP, Cinemix, SomaFM, KEXP).
+- **Smart Album Radio & 12 Local Stations**: 6-dimension offline album affinity continuation (`smart_radio.py`), 12 curated `.m3u8` local playlists (`radio_playlists.py`) with anti-repeat rotation and recoverable updates. Preview up to five releases, then play now, queue, or add next. Lossless bookmarks require every indexed track to be lossless.
+- **Live Radio** — Open **Radio → Live Radio** to play stations saved in Roon’s **My Live Radio**. Saved stations appear first. [Import the 11 public Hi-Fi presets](#live-radio-imports) individually or in a batch.
 - **Lights Out** — Point `lights_out_playlist` at your own UTF-8 M3U8 file to add a station. Use one path per line relative to `music_root`, across any configured partitions. The station list and playback queue use the same available indexed tracks in file order.
 - **Daily Album Editorial & Listening Insights**: Daily album spotlight (`daily_album.py`) with local bit-depth / sample-rate / credit forensics, listening trend analysis (`taste_analyzer.py`), Weekly 3 Clues, local PDF/image booklet viewer (realpath-jailed), and 3-step library discovery trail (`companion_features.py`).
 - **Optional Classical & Jazz Concert Hall (`/hall-app/`)**: Disabled by default (`CONCERT_HALL_ENABLED=false`). Generate a local `catalogue.json` via `roon-companion scan-hall` to unlock standalone or embedded (`?embed=1`) browsing, side-by-side version comparisons, and dual timed whole-work listening plans with single-unit swap. Availability is cached, hidden views pause polling, and a local guide is available when AI is offline.
 - **Room Safety & Saved Listening** — The global and per-output ceilings apply to live changes and sleep recovery. Save a playback position and see your Companion hearts, Concert Hall plans, and Roon playlists in Mine.
 - **Read-Only Roon Artwork Audit & Library Workflow**: Includes [`tools/roon_image_audit.py`](tools/roon_image_audit.py) to audit missing Artist/Composer/Album artwork via the Roon Extension API, plus [`skills/roon-music-library/SKILL.md`](skills/roon-music-library/SKILL.md).
+
+## Live Radio imports
+
+Roon’s official Extension API can’t add stations directly. You can add any of the 11 public Hi-Fi stations by hand or let the macOS tool operate Roon Desktop for you.
+
+**Quick add on any OS.** In **Radio → Live Radio**, tap a card marked **Add in Roon** to copy its stream URL. Paste it into **My Live Radio → + Add station** in Roon, save it, then tap **Refresh** in Companion.
+
+**Batch import on macOS.** Start Companion and open **My Live Radio** in Roon Desktop. Scroll to the top and keep the window in place. Allow your terminal under **System Settings → Privacy & Security → Accessibility**. Run these commands from the repository root.
+
+1. Run `python tools/roon_radio_manager.py --record` once. Follow the prompts and tap **Control** over each of the five targets, then calibrate the image picker. Open `~/.local/state/roon-companion/live_radio/stage/` in the picker. When calibration finishes, cancel the test dialogs and return to the station list.
+2. Run `python tools/roon_radio_manager.py --add-all`. The tool skips stations already saved under their name or display title and attaches a generated 800×800 JPEG to each new station. Move the pointer to the top-left corner to stop. When done, tap **Refresh** in Companion.
+
+Use `--record-cover` to recalibrate only the image picker. To omit covers, add `--no-cover` to both commands. If the picker hides the staging folder, use the same visible `--state-dir` for both commands.
+
+**Preview on Linux, Windows or macOS.** Use `--api` for a different Companion base URL and set `ROON_COMPANION_TOKEN` if authentication is required.
+
+```bash
+python tools/roon_radio_manager.py --list        # Check which stations are saved
+python tools/roon_radio_manager.py --gen-covers  # Write JPEGs to the covers/ folder in the state directory
+```
 
 ---
 
@@ -126,7 +147,7 @@ Environment variables override values in `config.json` (selected via `ROON_CONFI
 | `classical_guides_store` | `CLASSICAL_GUIDES_STORE` | `null` | Path to a user-supplied SQLite listening-guide store |
 | `ai_provider`, `ai_base_url`, `ai_api_key`, `ai_model` | `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | `none`, `""`, `""`, `gpt-4o-mini` | Optional AI preset (`openai`/`anthropic`/`gemini`/`deepseek`/`openrouter`/`ollama`/`openai_compat`), endpoint, key & model |
 | `music_provider`, `music_country`, `music_open_mode` | `ROON_MUSIC_PROVIDER`, `ROON_MUSIC_COUNTRY`, `ROON_MUSIC_OPEN_MODE` | `apple_music`, `US`, `web` | Default online catalog adapter (`apple_music`/`netease`/`deezer`/`spotify`/`tidal`/`qobuz`/`qq_music`/`custom`), storefront country, and open mode (`web`/`app_uri`) |
-| `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional custom JSON list of online radio stations |
+| `live_radio_config` | `ROON_LIVE_RADIO_CONFIG` | bundled list | Optional JSON file replacing the bundled Live Radio presets |
 | `lights_out_playlist` | `ROON_LIGHTS_OUT_PLAYLIST` | `null` | Optional path to a Lights Out M3U8 playlist |
 
 ### LAN Security
