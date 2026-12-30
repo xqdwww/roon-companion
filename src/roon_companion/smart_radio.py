@@ -16,9 +16,9 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
-from .bridge import _cached_release_row
 from .file_transactions import atomic_json
 from .lyrics_db import T2S
+from .recording import _cached_release_row, _recording_title_key
 
 LOSSLESS_EXTS = {".flac", ".wav", ".aiff", ".aif", ".alac", ".dsf", ".dff", ".ape", ".wv"}
 LOSSY_EXTS = {".mp3", ".aac", ".opus", ".mp2"}
@@ -140,8 +140,8 @@ CLASSICAL_ERA_GROUPS = {
     "modern_20c": ["斯特拉文斯基", "stravinsky", "肖斯塔科维奇", "shostakovich", "普罗科菲耶夫", "prokofiev", "巴托克", "bartok", "勋伯格", "梅西安", "格什温", "皮亚佐拉", "piazzolla", "帕特", "part", "霍尔斯特", "holst", "科普兰"],
 }
 
-LIVE_PAT = re.compile(r"(?<![a-z])(?:live|concert|unplugged|neujahrskonzert)(?![a-z])|演唱会|演唱會|音乐会|音樂會|现场|現場|巡回", re.I)
-KANA_PAT = re.compile(r"[\u3040-\u30ff]")
+LIVE_PAT = re.compile(r"(?<![a-z])(?:live|concert|unplugged|neujahrskonzert|mtv|rock montreal|new year.s concert)(?![a-z])|演唱会|演唱會|音乐会|音樂會|现场|現場|巡回", re.I)
+KANA_PAT = re.compile(r"[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fd-\u30ff\uff66-\uff9d]")
 CJK_PAT = re.compile(r"[\u4e00-\u9fff]")
 YEAR_PAT = re.compile(r"(?:19[2-9]\d|20[0-2]\d)")
 
@@ -215,6 +215,8 @@ def _detect_lang(artist: str, album: str, sample_title: str, genres: list, zone:
     gl = {g.lower() for g in genres}
     if (zone or "").casefold() in {"古典", "classical"}:
         return "classical"
+    if isinstance(sample_title, list):
+        sample_title = " ".join(sample_title)
     txt = f"{artist} {album} {sample_title}"
     tl = txt.lower()
     # Known Japanese artists written in Kanji/Romaji (check BEFORE generic CJK / mis-tagged Mandopop!)
@@ -227,12 +229,16 @@ def _detect_lang(artist: str, album: str, sample_title: str, genres: list, zone:
         "bump of chicken", "aimyon", "yoasobi", "king gnu", "kenshi yonezu",
         "米津玄师", "藤井风", "山下达郎", "竹内玛莉亚",
     )
+    if KANA_PAT.search(sample_title):
+        return "ja"
+    if gl & {"mandopop", "cantopop"} and not gl & {"j-pop", "j-rock"} and not KANA_PAT.search(artist):
+        return "zh"
     if KANA_PAT.search(txt) or any(k in tl for k in ja_known) or artist.strip() == "太鼓":
         return "ja"
     if "j-pop" in gl or "j-rock" in gl:
         return "ja"
-    if "mandopop" in gl or "cantopop" in gl:
-        return "zh"
+    if "world" in gl:
+        return "other"
     if "instrumental" in gl or "new age" in gl:
         return "inst"
     if CJK_PAT.search(f"{artist} {sample_title} {album}"):
@@ -243,6 +249,8 @@ def usable_radio_title(title):
     text = (title or "").strip()
     if not text or re.search(r"(?:^|[-–—]\s*)track\s*0*\d+$|[\x80-\x9f\ufffd]", text, re.I):
         return False
+    if re.search(r"(?:Ã.|Â.|â€.){2,}|(?:[\u00a1-\u00ff]{4,})", text):
+        return False
     # A run of misdecoded bytes is distinct from accents in a Latin title.
     return not re.fullmatch(r"[\u00a0-\u00ff\s]{2,}", text)
 
@@ -250,6 +258,9 @@ def usable_radio_title(title):
 def classify_radio_tracks(scores, profiles):
     """Refresh classification from current tags before applying station filters."""
     languages = defaultdict(set)
+    kana_albums = {(row.get("alb_dir"), row.get("album"), row.get("artist"))
+                   for row in scores.values() if not row.get("is_danqu") and row.get("album")
+                   and KANA_PAT.search(row.get("title") or "")}
     for row in scores.values():
         album = row.get("album") or ""
         artist = row.get("artist") or ""
@@ -259,7 +270,13 @@ def classify_radio_tracks(scores, profiles):
         if isinstance(genres, str):
             genres = genres.split(";")
         tags = {genre.strip().casefold() for genre in genres}
+        kana_album = (row.get("alb_dir"), row.get("album"), artist) in kana_albums
         lang = _detect_lang(artist, album, title, genres, row.get("zone") or "")
+        if lang == "west" and kana_album:
+            lang = "ja"
+        if (lang == "ja" and kana_album and not KANA_PAT.search(title)
+                and re.search(r"国语|國語|粤语|粵語|中文版", title)):
+            lang = "zh"
         if lang == "west" and not tags:
             lang = profile.get("lang") or row.get("lang") or ""
         if lang in {"zh", "ja"} and artist:
@@ -267,10 +284,16 @@ def classify_radio_tracks(scores, profiles):
         row["lang"] = "en" if lang == "west" else lang
         row["is_garbled"] = not usable_radio_title(title)
         row["is_non_vocal"] = bool(tags & {"instrumental", "new age", "classical", "ambient"})
-        if tags:
-            row["is_groove"] = bool(tags & {"funk", "r&b", "soul", "hip-hop", "hip hop", "electronic", "dance"}) and not (
-                row["is_non_vocal"] or tags & {"folk", "acoustic", "soundtrack"}
-            )
+        rhythm = tags & {"funk", "r&b", "soul", "hip-hop", "hip hop", "electronic", "dance", "disco"}
+        excluded = tags & {"folk", "acoustic", "soundtrack", "alternative rock", "classical",
+                           "ambient", "new age", "chamber music", "orchestral"}
+        row["is_groove"] = bool(rhythm and not excluded and
+                                ("instrumental" not in tags or tags & {"hip-hop", "hip hop"}))
+        row["is_live"] = bool(LIVE_PAT.search(f"{title} {album}"))
+        row["is_remix_bonus"] = bool(re.search(r"\b(?:remix|bonus)\b|混音", title, re.I))
+        duration = row.get("duration_sec") or 0
+        row["is_junk"] = bool((0 < duration < 45)
+                              or re.fullmatch(r"(?:MC|applause|spoken|demo|掌[声聲]|致[词詞])\s*\d*", title, re.I))
     for row in scores.values():
         evidence = languages.get(row.get("artist"))
         if row["lang"] in {"en", ""} and evidence == {"ja"}:
@@ -372,8 +395,12 @@ class SmartRadioEngine:
                 nd = _norm(os.path.basename(alb_dir))
                 nd_tail = _norm(os.path.basename(alb_dir).split(" - ", 1)[-1]) if " - " in os.path.basename(alb_dir) else nd
                 matches = roon_by_norm.get(na) or roon_by_norm.get(nd) or roon_by_norm.get(nd_tail) or []
+                matches = [a for a in matches if _recording_title_key(a["title"]) in {
+                    _recording_title_key(info["album"]), _recording_title_key(os.path.basename(alb_dir)),
+                }]
                 matching_credit = [a for a in matches if _norm(a.get("subtitle")) == _norm(info["artist"])]
-                matches = matching_credit or matches
+                if info["artist"] and any(a.get("subtitle") for a in matches):
+                    matches = matching_credit
                 release = _cached_release_row(matches[0]) if len(matches) == 1 else {}
                 info["roon_title"] = release.get("title") or info["album"]
                 info["roon_artist"] = release.get("subtitle") or info["artist"]
@@ -384,7 +411,8 @@ class SmartRadioEngine:
                 used_keys.add(key)
                 info["key"] = key
                 existing = self.profiles.get(key)
-                if force or not existing or existing.get("dir") != alb_dir or not existing.get("genres"):
+                if (force or not existing or existing.get("dir") != alb_dir or not existing.get("genres")
+                        or existing.get("track_count") != len(info["paths"])):
                     need_read.append(info)
 
             if need_read:
@@ -415,7 +443,7 @@ class SmartRadioEngine:
                 else:
                     yr, comp, tag_g = None, "", []
 
-                # File audio tags are already 100% audited to the 41 canonical Roon genres — trust them FIRST!
+                # Prefer file tags to inferred genres.
                 rg = self.radio_mgr.get_genres_for_album(info["roon_title"]) if (not tag_g and self.radio_mgr) else []
                 genres = list(dict.fromkeys((tag_g or []) + (rg or [])))[:4]
                 if not genres:
@@ -477,18 +505,16 @@ class SmartRadioEngine:
 
     def _find_profile(self, album_title: str, artist: str = "") -> dict:
         na = _norm(album_title)
-        if na and na in self.profiles:
-            return self.profiles[na]
-        # Substring fallback + artist match
         nart = _norm(artist)
-        best = None
-        for k, p in self.profiles.items():
-            if na and len(na) >= 3 and (na in k or k in na):
-                if nart and nart == p["norm_artist"]:
-                    return p
-                best = p
-        if best:
-            return best
+        if na:
+            hit = self.profiles.get(na)
+            if hit and (not nart or hit.get("norm_artist") == nart):
+                return hit
+            if nart:
+                choices = [p for k, p in self.profiles.items() if k.startswith(na + ":")
+                           and p.get("norm_artist") == nart]
+                if len(choices) == 1:
+                    return choices[0]
         # Synthesize fallback profile from live info
         rg = self.radio_mgr.get_genres_for_album(album_title) if self.radio_mgr else []
         zone = "古典" if any(g.lower() in ("classical", "symphony", "concerto", "chamber music", "orchestral", "opera", "choral") for g in rg) else \

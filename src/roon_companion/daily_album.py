@@ -24,8 +24,8 @@ from collections import Counter
 import requests
 from mutagen import File as MFile
 
-from .bridge import BrowseAmbiguity, _cached_release_row
-from .recording import match_display_track
+from .bridge import BrowseAmbiguity
+from .recording import _cached_release_row, _recording_title_key, match_display_track
 
 AUDIO_EXTS = {".flac", ".m4a", ".mp3", ".dsf", ".wav", ".alac"}
 
@@ -527,13 +527,11 @@ class DailyAlbumCurator:
                 continue
             # Match Roon image_key & exact playable album title
             rk = _norm(alb)
-            rmatch = None
-            for ra in roon_by_key.get(rk, []):
-                if not art or _norm(art) in _norm(ra.get("subtitle", "")) or _norm(ra.get("subtitle", "")) in _norm(art):
-                    rmatch = ra
-                    break
-            if not rmatch and roon_by_key.get(rk):
-                rmatch = roon_by_key[rk][0]
+            options = [r for r in roon_by_key.get(rk, [])
+                       if _recording_title_key(r["title"]) == _recording_title_key(alb)
+                       and (not art or _norm(r.get("subtitle")) == _norm(art))
+                       and (not p.get("image_key") or r.get("image_key") == p["image_key"])]
+            rmatch = options[0] if len(options) == 1 else None
             cands.append({
                 "key": k,
                 "album": rmatch["title"] if rmatch else alb,
@@ -852,20 +850,25 @@ class DailyAlbumCurator:
         release_key = res.get("release_key") or ""
         matches = [
             row for row in self.bridge.albums_cache
-            if _norm(row.get("title")) == _norm(album)
+            if _recording_title_key(row.get("title") or "") == _recording_title_key(album or "")
             and (not image or row.get("image_key") == image)
-            and (not album_artist or _norm(row.get("subtitle")) == _norm(album_artist))
+            and (not (album_artist or res.get("artist"))
+                 or _norm(row.get("subtitle")) == _norm(album_artist or res["artist"]))
         ]
         if release_key:
             matches = [row for row in matches if _cached_release_row(row)["release_key"] == release_key]
         if len(matches) > 1 and res.get("artist"):
             matches = [row for row in matches if _norm(row.get("subtitle")) == _norm(res["artist"])]
         native = []
+        recordings = getattr(self.bridge, "recordings", None)
         if len(matches) == 1:
             selected = _cached_release_row(matches[0])
             album, album_artist = selected["title"], selected["subtitle"]
             image, release_key = selected["image_key"], selected["release_key"]
-            if (note.get("tracks") or note.get("highlights")) and hasattr(self.bridge, "get_release_tracks"):
+            if recordings is not None:
+                native = [dict(row, title=row["play_track"]) for row in recordings.by_release.get(release_key, ())
+                          if row["album"] == album]
+            elif (note.get("tracks") or note.get("highlights")) and hasattr(self.bridge, "get_release_tracks"):
                 try:
                     native = self.bridge.get_release_tracks(None, album, album_artist, image, release_key)
                 except BrowseAmbiguity:
@@ -880,11 +883,14 @@ class DailyAlbumCurator:
         for field in ("tracks", "highlights"):
             tracks = []
             for track in note.get(field, []):
-                hit = match_display_track(track.get("title"), native)
+                hit = match_display_track(track.get("play_track") or track.get("title"), native)
+                if hit and track.get("track_variant") and hit.get("track_variant") != track["track_variant"]:
+                    hit = None
                 tracks.append({
                     **track, "album": album, "album_artist": album_artist, "image_key": image,
                     "release_key": release_key, "play_track": hit["title"] if hit else "",
                     "track_variant": hit.get("track_variant", "") if hit else "",
+                    "duration_sec": (hit or {}).get("duration_sec") or track.get("duration_sec") or 0,
                     "playable": bool(hit), "unplayable_reason": "" if hit else "Roon track could not be uniquely identified",
                 })
             res[field] = self.db.attach_tracks_meta(tracks, album_artist=album_artist)

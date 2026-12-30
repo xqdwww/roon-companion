@@ -1,5 +1,7 @@
 """Shared recording title matching and duration lookup."""
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections import defaultdict
@@ -80,3 +82,73 @@ def fill_track_durations(conn, tracks):
             track["duration_sec"] = duration
     for track in tracks:
         track["dur_sec"] = track["duration_sec"] = int(track.get("duration_sec") or track.get("dur_sec") or 0)
+
+
+def nfc(s: str | None) -> str:
+    return unicodedata.normalize("NFC", s or "")
+
+
+def _release_identity(item: dict) -> dict:
+    metadata = item.get("metadata")
+    sources = (item, metadata) if isinstance(metadata, dict) else (item,)
+
+    def field(*names):
+        for source in sources:
+            for name in names:
+                value = source.get(name)
+                if isinstance(value, str) and value.strip():
+                    return nfc(value).strip()
+                if type(value) in (int, float):
+                    return value
+        return ""
+
+    return {
+        "title": field("title"),
+        "subtitle": field("subtitle", "artist"),
+        "image_key": field("image_key"),
+        "year": field("year", "release_year", "album_year"),
+        "edition": field("edition", "version", "release_version", "media_version"),
+    }
+
+
+def _release_key(identity: dict) -> str:
+    # Browse item keys are session-local. Only the metadata shown by the picker is stable.
+    fields = {name: str(value).casefold() for name, value in identity.items()}
+    fields["image_key"] = identity["image_key"]  # Roon artwork identifiers are opaque.
+    raw = json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "rk_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _track_variant(item: dict) -> str:
+    identity = [nfc(item.get(field)).strip() for field in ("title", "subtitle", "image_key")]
+    return "tv_" + hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
+
+def _cached_release_row(item: dict) -> dict:
+    """Keep the stable release identity needed by offline callers.
+
+    Roon browse ``item_key`` values are session-local, so callers must carry
+    the visible metadata instead.  The derived key intentionally excludes the
+    session item key and can therefore be sent back through a fresh browse.
+    """
+    identity = _release_identity(item)
+    row = {
+        "title": identity["title"],
+        "subtitle": identity["subtitle"],
+        "image_key": identity["image_key"],
+        "year": identity["year"] or None,
+        "edition": identity["edition"] or "",
+    }
+    if row["title"]:
+        row["release_key"] = _release_key(identity)
+    return row
+
+
+def track_rows(items):
+    return [row for row in items if row.get("title") and row["title"] != "Play Album"
+            and row.get("hint") != "action"]
+
+
+def release_signature(tracks):
+    labels = [nfc(track["title"]) for track in tracks]
+    return "tracks_" + hashlib.sha256(json.dumps(labels, ensure_ascii=False).encode()).hexdigest()

@@ -49,8 +49,10 @@ from .favorites import (
     relative_track,
 )
 from .file_transactions import edit_library_file
+from .library import Library, owned
+from .library import key as library_key
 from .lyric_editing import LibraryOffline, LyricConflict, LyricEditor
-from .lyrics_db import CompanionDB, norm_key
+from .lyrics_db import AUDIO_EXTS, SINGLE_ALBUMS, CompanionDB, norm_key
 from .music_catalog import (
     build_netease_desktop_orpheus_url,
     get_music_provider_meta,
@@ -61,8 +63,10 @@ from .music_catalog import (
 from .radio_playlists import NATIVE_STATIONS, NativeRadioManager, publish_playlist
 from .recording import fill_track_durations, match_display_track
 from .settings_manager import SettingsManager, SettingsValidationError
+from .smart_dj import SmartDJ
 from .smart_radio import SmartRadioEngine
 from .taste_analyzer import TasteAnalyzerEngine
+from .track_art import track_art
 
 STATIC = Path(__file__).parent / "static"
 ACTIONS = {"play", "pause", "playpause", "stop", "next", "previous"}
@@ -775,7 +779,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             supplied = request.headers.get("authorization", "")
             expected = "Bearer " + cfg.access_token
             ok_auth = secrets.compare_digest(supplied, expected)
-            if not ok_auth and path.startswith(_ASSET_TOKEN_PREFIXES):
+            if not ok_auth and (path.startswith(_ASSET_TOKEN_PREFIXES) or path == "/api/track_cover"):
                 qtok = request.query_params.get("token", "")
                 ok_auth = bool(qtok) and secrets.compare_digest(qtok, cfg.access_token)
             if not ok_auth:
@@ -901,6 +905,17 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/cover/{image_key}")
     def cover(image_key: str, size: int = 600):
         return _proxy_artwork(image_key, size=size)
+
+    @app.get("/api/track_cover")
+    def api_track_cover(album: str = "", title: str = "", artist: str = "",
+                        fallback_key: str = "", size: int = 600):
+        size = min(1000, max(120, size))
+        data = track_art(db, album.strip(), title, artist.strip(), size)
+        if data:
+            return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+        if fallback_key and not any(c in fallback_key for c in "/?#") and fallback_key not in {".", ".."}:
+            return _proxy_artwork(fallback_key, size)
+        raise HTTPException(404, "Artwork unavailable")
 
     @app.get("/api/qr")
     def api_qr(target: str = "home"):
@@ -1090,7 +1105,21 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         require_zone(b.get("zone_id"))
         if not hasattr(player, "play_queue_item"):
             return {"ok": False}
-        return {"ok": await asyncio.to_thread(player.play_queue_item, b.get("zone_id"), int(b["queue_item_id"]))}
+        options = {"session": b["queue_session"]} if b.get("queue_session") else {}
+        return {"ok": await asyncio.to_thread(player.play_queue_item, b.get("zone_id"), int(b["queue_item_id"]), **options)}
+
+    @app.post("/api/queue/add_next")
+    def api_queue_add_next(body: dict):
+        zone = body.get("zone_id")
+        require_zone(zone)
+        if not hasattr(player, "add_queue_items_next"):
+            raise HTTPException(503, "roon_unavailable")
+        ids = body.get("queue_item_ids", [body.get("queue_item_id")])
+        options = {"session": body["queue_session"]} if body.get("queue_session") else {}
+        result = player.add_queue_items_next(zone, ids, **options)
+        if result.get("error") in {"invalid_queue_ids", "queue_limit"}:
+            return JSONResponse(result, status_code=422)
+        return result
 
     @app.post("/api/seek")
     async def api_seek(req: Request):
@@ -1191,6 +1220,33 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             return {"ok": False, "message": "Roon 未连接"}
         ok, msg = player.play_genre(b.get("zone_id"), b["genre"], b.get("mode", "album"))
         return {"ok": ok, "message": msg}
+
+    dj = SmartDJ(db, player, smart_radio, settings_mgr.get_ai, classical_index, _expand_search_terms)
+
+    @app.post("/api/dj/resolve")
+    def resolve_dj(body: dict):
+        return dj.resolve(body.get("query"))
+
+    @app.post("/api/dj/play")
+    def play_dj(body: dict):
+        require_zone(body.get("zone_id"))
+        try:
+            return dj.play(body.get("zone_id"), body.get("ids"))
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
+
+    @app.post("/api/dj/save")
+    def save_dj(body: dict):
+        if settings_mgr.settings_readonly or settings_mgr.lan_sensitive_locked:
+            raise HTTPException(403, "Playlist writes are disabled for this connection")
+        try:
+            return dj.save(body.get("title"), body.get("ids"))
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
+
+    @app.get("/api/dj/saved")
+    def saved_dj():
+        return {"ok": True, "lists": dj.saved()}
 
     @app.post("/api/dj")
     async def api_dj(req: Request):
@@ -1441,7 +1497,7 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
     @app.get("/api/library/recent_albums")
     def api_lib_recent_albums(limit: int = 30):
         lim = max(1, min(60, limit or 30))
-        exact_alb, norm_alb = _build_album_lookup()
+        releases = Library(player).albums
         first_seen = {}
         fs_path = os.path.join(state_dir_str, "album_first_seen.json") if state_dir_str else ""
         if fs_path and os.path.isfile(fs_path):
@@ -1455,37 +1511,60 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         candidates = []
         seen_keys = set()
         if smart_radio.profiles:
-            for prof in smart_radio.profiles.values():
+            def added_at(profile):
+                return float(first_seen.get(profile.get("dir")) or profile.get("first_seen") or 0)
+
+            root = cfg.music_root.resolve() if cfg.music_root else None
+            for prof in sorted(smart_radio.profiles.values(), key=added_at, reverse=True):
+                if len(candidates) >= lim:
+                    break
+                ts = added_at(prof)
+                if ts <= 0:
+                    break
                 dpath = (prof.get("dir") or "").strip()
                 rt = (prof.get("roon_title") or "").strip()
                 if not dpath or not rt:
                     continue
-                matched = exact_alb.get(rt.lower()) or norm_alb.get(norm_key(rt))
-                if not matched:
+                path = Path(dpath)
+                if path.name in SINGLE_ALBUMS or rt in SINGLE_ALBUMS:
                     continue
-                sub_val = matched.get("subtitle") or prof.get("artist") or ""
-                dk = (norm_key(matched["title"]), norm_key(sub_val))
+                if root:
+                    try:
+                        relative = path.resolve().relative_to(root)
+                        if not relative.parts:
+                            continue
+                        partition = root / relative.parts[0] if "." not in music_zones else root
+                        if partition.is_dir() and not any(
+                            f.suffix.lower() in AUDIO_EXTS and f.is_file() and f.resolve().is_relative_to(root)
+                            for pattern in ("*", "*/*") for f in path.glob(pattern)
+                        ):
+                            continue
+                    except (ValueError, OSError, RuntimeError):
+                        continue
+                artist = prof.get("album_artist") or prof.get("artist") or ""
+                options = [row for row in releases.get(library_key(rt), [])
+                           if not artist or library_key(row["subtitle"]) == library_key(artist)]
+                matched = options[0] if len(options) == 1 else {}
+                sub_val = matched.get("subtitle") or artist
+                dk = (library_key(rt), library_key(sub_val))
                 if dk in seen_keys:
-                    continue
-                ts = float(first_seen.get(dpath) or prof.get("first_seen") or 0)
-                if ts <= 0:
                     continue
                 seen_keys.add(dk)
                 candidates.append(
                     (
                         ts,
                         {
-                            "title": matched["title"],
+                            "title": matched.get("title") or rt,
+                            "release_key": matched.get("release_key") or "",
                             "subtitle": sub_val,
                             "image_key": matched.get("image_key") or "",
                             "year": prof.get("year"),
                             "added_date": time.strftime("%Y-%m-%d", time.localtime(ts)),
-                            "in_roon": True,
+                            "in_roon": bool(options),
                         },
                     )
                 )
-        candidates.sort(key=lambda x: x[0], reverse=True)
-        return {"albums": [x[1] for x in candidates[:lim]]}
+        return {"albums": [x[1] for x in candidates]}
 
     @app.get("/api/library/genre_albums")
     async def api_lib_genre_albums(genre: str):
@@ -1788,6 +1867,8 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             identity["release_key"] = release_key
         if b.get("track_variant") and isinstance(player, RoonBridge):
             identity["track_variant"] = str(b["track_variant"])
+            if b.get("track_artist"):
+                identity["track_artist"] = str(b["track_artist"])
         ok, msg = await asyncio.to_thread(
             player.play_track_in_album,
             b.get("zone_id"),
@@ -1965,15 +2046,15 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
         )
 
     def _enrich_wantlist_items(items: list[dict]) -> list[dict]:
-        owned_alb_norms = {norm_key(a.get("title") or "") for a in _albums_cache() if a.get("title")}
+        if not items:
+            return []
+        library = Library(player)
         out = []
         for it in items:
-            row = dict(it)
-            alb_n = norm_key(row.get("album") or "")
-            in_lib = bool(alb_n and alb_n in owned_alb_norms) or db.has_in_library(
-                row.get("title") or "", row.get("artist") or "", row.get("album") or ""
-            )
-            row["in_library"] = in_lib
+            match = library.match(it)
+            row = dict(it, local_match=match, in_library=owned(db, library, it))
+            if match.get("image_key"):
+                row["local_image_key"] = match["image_key"]
             prov = (row.get("provider") or "").lower()
             aid = str(row.get("album_id") or "").strip()
             eid = str(row.get("external_id") or "").strip()
@@ -1998,10 +2079,17 @@ def create_app(config: Config | None = None, bridge: RoonBridge | None = None) -
             b = await req.json()
         except Exception:
             return JSONResponse({"ok": False, "error": "无效的请求体"}, status_code=400)
-        item = db.add_wantlist_item(b if isinstance(b, dict) else {})
+        if not isinstance(b, dict) or any(
+            field in b and not isinstance(b[field], (str, type(None)))
+            for field in ("album", "artist", "title", "image_key", "track_title", "release_key", "album_artist")
+        ):
+            return JSONResponse({"ok": False, "error": "无效的请求体"}, status_code=400)
+        if b.get("track_title"):
+            await asyncio.to_thread(lambda: Library(player).pin(b))
+        item = db.add_wantlist_item(b)
         if not item:
             return JSONResponse({"ok": False, "error": "缺少曲目或专辑名称"}, status_code=400)
-        return {"ok": True, "item": item, "items": _enrich_wantlist_items(db.list_wantlist(200))}
+        return {"ok": True, "item": item, "items": await asyncio.to_thread(_enrich_wantlist_items, db.list_wantlist(200))}
 
     @app.delete("/api/wantlist/{item_id}")
     def api_del_wantlist(item_id: int):

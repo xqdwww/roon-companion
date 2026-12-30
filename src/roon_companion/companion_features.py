@@ -29,13 +29,14 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 from .ai_client import call_ai
-from .bridge import BrowseAmbiguity, _release_identity, _release_key
+from .bridge import BrowseAmbiguity
 from .classical_guides import ClassicalGuideStore
 from .config import Config
 from .daily_album import GENRE_ZH
 from .file_transactions import atomic_json
+from .library import Library
 from .lyrics_db import _title_qualifiers, norm_key, same_recording_title, strip_track_prefix
-from .recording import match_display_track
+from .recording import _release_identity, _release_key, match_display_track
 from .smart_radio import _norm
 
 
@@ -255,7 +256,7 @@ class CompanionFeaturesEngine:
             for row in rows
             if artist_norm and _norm(row.get("subtitle") or row.get("artist") or "") == artist_norm
         ]
-        if artist_rows:
+        if artist_norm and any(row.get("subtitle") or row.get("artist") for row in rows):
             rows = artist_rows
         if not rows:
             return fallback
@@ -1255,12 +1256,30 @@ class CompanionFeaturesEngine:
             self._remember_cue(key, res)
         return res
 
+    def _bind_clues(self, report):
+        library = Library(self.bridge)
+        for clue in report["clues"]:
+            if clue.get("kind") == "missing_gem":
+                continue
+            track = clue["kind"] == "heart_local"
+            match = library.match(dict(title=clue.get("title"), album=clue.get("album"),
+                                       artist=clue.get("artist"), kind="song" if track else "album"))
+            for field in ("image_key", "album_artist", "release_key", "play_track", "track_variant"):
+                clue.pop(field, None)
+            clue["playable"] = bool(match.get("release_key"))
+            if clue["playable"]:
+                clue.update(album=match["title"], album_artist=match["subtitle"],
+                            image_key=match["image_key"], release_key=match["release_key"])
+                if track:
+                    clue.update(play_track=match["play_track"], track_variant=match["track_variant"])
+        return report
+
     def get_weekly_three_clues(self, force: bool = False) -> dict[str, Any]:
         iso = datetime.date.today().isocalendar()
         week_id = f"{iso[0]}-W{iso[1]:02d}"
         saved = self._load_json(self._weekly_path)
         if not force and saved.get("week_id") == week_id and saved.get("clues"):
-            return saved
+            return self._bind_clues(saved)
 
         if self.smart_radio and self.music_root and (
             not self.smart_radio.profiles or self.smart_radio.needs_profile_refresh
@@ -1331,7 +1350,9 @@ class CompanionFeaturesEngine:
                 for r in rows:
                     p = r["path"] or ""
                     ext = os.path.splitext(p)[1].lower()
-                    if ext in LOSSLESS_EXTS and os.path.isfile(p):
+                    if ((not f.get("artist") or norm_key(r["artist"]) == norm_key(f["artist"]))
+                            and (not f.get("album") or norm_key(r["album"]) == norm_key(f["album"]))
+                            and ext in LOSSLESS_EXTS and os.path.isfile(p)):
                         hit = (r, ext)
                         break
                 if hit:
@@ -1397,7 +1418,7 @@ class CompanionFeaturesEngine:
             "clues": clues,
         }
         self._save_json(self._weekly_path, res)
-        return res
+        return self._bind_clues(res)
 
     def preview_local_radio(
         self,

@@ -301,6 +301,7 @@ def call_ai(
                     return {
                         "ok": True,
                         "text": txt,
+                        "finish_reason": data["choices"][0].get("finish_reason"),
                         "source": "ai",
                         "provider": prov,
                         "model": model,

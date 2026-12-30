@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 · 2026-12-30
+
+- Open Listen Later from Play or Mine. Undo changes, browse locally playable releases and keep unmatched items for later lookup. Preserve existing lists during the database upgrade.
+- Insert copies of up to 20 queue items in tap order. Refresh queue subscriptions on reconnect and reject expired selections.
+- Show embedded artwork for indexed singles on the remote and display, with the same access controls as album art.
+- Preview Smart DJ selections from the Roon recording index and classical search. Use optional OpenAI-compatible ranking or offline rules. Save playlists explicitly.
+- Refresh changed lyrics, improve long album titles on tablets, and refine radio, taste, weekly clues and Daily Album recording selection.
+
 ## 1.4.1 · 2026-12-13
 
 - Show stations saved in Roon’s My Live Radio first. Play them by their Roon titles, keeping different mixes from the same broadcaster separate.

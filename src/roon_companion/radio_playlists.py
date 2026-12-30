@@ -11,8 +11,9 @@ from threading import Lock
 
 from .favorites import RADIO_FILENAME, favorite_paths, library_partitions, relative_track
 from .file_transactions import atomic_json, edit_library_file
-from .lyrics_db import T2S, norm_key
-from .smart_radio import LIVE_PAT, classify_radio_tracks, usable_radio_title
+from .lyrics_db import SINGLE_ALBUMS, T2S, norm_key
+from .smart_radio import LIVE_PAT as LIVE_PAT
+from .smart_radio import classify_radio_tracks, usable_radio_title
 
 STREAM_AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".wav", ".alac", ".aac", ".aiff", ".ogg"}
 
@@ -335,7 +336,7 @@ class NativeRadioManager:
         """Instant album grouping from local SQLite tracks_index."""
         with self.db._lock, self.db._conn() as c:
             rows = c.execute(
-                "SELECT album, artist, path, title FROM tracks_index WHERE genre=?",
+                "SELECT album, artist, path, title, duration_sec FROM tracks_index WHERE genre=?",
                 (zone_name,),
             ).fetchall()
         album_map = {}
@@ -365,7 +366,7 @@ class NativeRadioManager:
                 album_map[alb_dir] = entry
             entry["files"].append(fp)
             if tracks is not None:
-                tracks[fp] = {"zone": zone_name, "alb_dir": alb_dir, "title": r["title"],
+                tracks[fp] = {"zone": zone_name, "duration_sec": r["duration_sec"], "alb_dir": alb_dir, "title": r["title"],
                               "artist": r["artist"], "album": r["album"]}
 
         out = list(album_map.values())
@@ -755,12 +756,15 @@ class NativeRadioManager:
             scores = {}
         for fp, track in track_scores.items():
             saved = scores.get(fp) if isinstance(scores, dict) else None
-            if isinstance(saved, dict):
+            if isinstance(saved, dict) and all(
+                not saved.get(k) or saved[k] == track[k] for k in ("title", "album", "artist")
+            ):
                 track = track_scores[fp] = {**saved, **track}
             track["norm_artist"] = _norm(track["artist"])
             track["norm_title"] = _norm(track["title"])
+            track["is_danqu"] = track["album"] in SINGLE_ALBUMS
             genres = self.album_to_genres.get(_norm(track["album"]))
-            if genres and not track.get("genres"):
+            if genres:
                 track["genres"] = genres
         album_first_seen = {}
         if os.path.isfile(self.first_seen_path):
@@ -840,7 +844,9 @@ class NativeRadioManager:
 
         classify_radio_tracks(track_scores, profiles_by_dir)
         for row in track_scores.values():
-            row["is_live"] = bool(LIVE_PAT.search(f"{row['title']} {row['album']}"))
+            if (row["is_live"] or row["is_remix_bonus"] or row["is_non_vocal"]
+                    or row["lang"] not in {"en", "ja", "zh"}):
+                row["gem_tier"] = ""
 
         summary = []
         try:
@@ -880,6 +886,7 @@ class NativeRadioManager:
                     (fp, m) for fp, m in track_scores.items()
                     if m.get("zone") == z
                     and not m.get("is_junk") and not m.get("is_hits_excluded")
+                    and not m.get("is_live") and not m.get("is_non_vocal")
                     and not m.get("is_garbled") and not m.get("is_remix_bonus")
                     and not m.get("has_studio_dup")
                     and int(m.get("best_rank") or 999) <= 10
@@ -981,6 +988,8 @@ class NativeRadioManager:
                         f for f in a["files"]
                         if not (track_scores.get(f) or {}).get("is_junk")
                         and not (track_scores.get(f) or {}).get("is_garbled")
+                        and not (track_scores.get(f) or {}).get("is_remix_bonus")
+                        and not (track_scores.get(f) or {}).get("is_non_vocal")
                     ]
                     fs = clean_fs
                     fs.sort(key=lambda f: -float((track_scores.get(f) or {}).get("fame_score") or 0))
@@ -1032,7 +1041,7 @@ class NativeRadioManager:
             elif strat == "groove":
                 g_pool = [
                     (fp, m) for fp, m in track_scores.items()
-                    if m.get("zone") == z and m.get("is_groove")
+                    if m.get("zone") == z and m.get("is_groove") and not m.get("is_live")
                     and not m.get("is_junk") and not m.get("is_garbled")
                     and not m.get("has_studio_dup")
                 ]
@@ -1048,7 +1057,7 @@ class NativeRadioManager:
             elif strat == "full_albums":
                 pool = self._filter_by_station(all_z, st, profiles_by_dir)
                 matched_cnt = len(pool)
-                CLASSICAL_SKIP_RE = re.compile(r"\b(?:applause|spoken|commentary|interview|tuning|announcement|introduction\s+by)\b|掌声|致词|开场白", re.I)
+                CLASSICAL_SKIP_RE = re.compile(r"\b(?:applause|spoken|commentary|interview|tuning|announcement|introduction\s+by)\b|掌[声聲]|致[词詞]|[开開][场場]白", re.I)
                 if pool:
                     # Anti-repeat at whole-album level so classical rotations don't repeat albums for ~20+ rounds!
                     fresh_pool = [a for a in pool if a["dir"] not in cooldown_set and a["norm_album"] not in recent_albums]
@@ -1069,7 +1078,8 @@ class NativeRadioManager:
                     for a in picks:
                         chosen_album_dirs.append(a["dir"])
                         clean_cl = [f for f in a["files"] if not CLASSICAL_SKIP_RE.search(os.path.basename(f))]
-                        chosen_files.extend(clean_cl or a["files"])
+                        chosen_files.extend(f for f in clean_cl if not
+                                            CLASSICAL_SKIP_RE.search(track_scores[f]["title"]))
 
             else:  # genre_mix (05 华语, 06 日系, 07 欧美, 09 爵士, 11 原声) — score-weighted & strictly guarded!
                 if z == main_zone:
@@ -1077,7 +1087,7 @@ class NativeRadioManager:
                     ex_groove = bool(st.get("exclude_groove"))
                     cands = []
                     for fp, m in track_scores.items():
-                        if m.get("zone") != z or m.get("is_junk") or m.get("is_garbled") or m.get("is_danqu") or m.get("has_studio_dup"):
+                        if m.get("zone") != z or m.get("is_junk") or m.get("is_garbled") or m.get("is_danqu") or m.get("has_studio_dup") or m.get("is_remix_bonus"):
                             continue
                         if lg_want == "zh":
                             # Pure Mandopop/Cantopop/Chinese folk/rock (excludes Mongolian long-song & solo guqin/piano)

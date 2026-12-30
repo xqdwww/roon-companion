@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -7,6 +8,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 
 import mutagen
 import requests
@@ -16,6 +18,7 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 ZONES: list[str] = []
+SINGLE_ALBUMS = {"单曲", "雜錦單曲", "杂锦单曲", "單曲", "Singles"}
 AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".dsf", ".wav", ".alac", ".aac", ".ogg", ".wma", ".mp4"}
 
 CORRUPT_LYR_RE = re.compile(
@@ -241,6 +244,32 @@ def parse_lrc(raw_text: str):
         plain_rows.append(row)
     return {"synced": False, "lines": plain_rows}
 
+def _sidecar(path):
+    sidecar = Path(path).with_suffix(".lrc")
+    if sidecar.is_symlink() or not sidecar.is_file():
+        return ""
+    try:
+        with sidecar.open("rb") as stream:
+            raw = stream.read(512001)
+        if len(raw) <= 512000:
+            return raw.decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
+def _lyric_stamp(path):
+    # File changes within one second and newly-added sidecars both invalidate a hit.
+    def signature(info):
+        return info.st_ino, info.st_size, info.st_mtime_ns
+
+    other = Path(path).with_suffix(".lrc")
+    sidecar = signature(other.stat()) if not other.is_symlink() and other.is_file() else None
+    # The legacy SQLite column stores REAL. Keep all bits representable.
+    fingerprint = repr((signature(os.stat(path)), sidecar)).encode()
+    return int.from_bytes(hashlib.blake2b(fingerprint, digest_size=6).digest(), "big")
+
+
 def extract_lyrics_from_file(fp: str) -> str:
     if not fp or not os.path.isfile(fp):
         return ""
@@ -271,11 +300,11 @@ def extract_lyrics_from_file(fp: str) -> str:
                             return str(m.tags[k].text)
                     if "TXXX:LYRICS" in m.tags and getattr(m.tags["TXXX:LYRICS"], "text", None):
                         return str(m.tags["TXXX:LYRICS"].text[0])
-            return ""
-        except Exception:
+            break
+        except (mutagen.MutagenError, OSError, ValueError):
             if attempt == 0:
                 time.sleep(0.15)
-    return ""
+    return _sidecar(fp)
 
 class CompanionDB:
     def __init__(self, db_path: str, music_root: str = "", zones: list[str] | None = None):
@@ -420,6 +449,11 @@ class CompanionDB:
                         "INSERT INTO filter_bookmarks(name, criteria_json, created_at) VALUES(?,?,?)",
                         (nm, json.dumps(crit, ensure_ascii=False), now_ts),
                     )
+            want_columns = {r["name"] for r in c.execute("PRAGMA table_info(wantlist)")}
+            for name in ("album_artist", "image_key", "release_key", "size"):
+                if name not in want_columns:
+                    spec = "INTEGER DEFAULT 0" if name == "size" else "TEXT DEFAULT ''"
+                    c.execute(f"ALTER TABLE wantlist ADD COLUMN {name} {spec}")
             cols = {r["name"] for r in c.execute("PRAGMA table_info(tracks_index)").fetchall()}
             if "duration_sec" not in cols:
                 c.execute("ALTER TABLE tracks_index ADD COLUMN duration_sec INTEGER DEFAULT 0")
@@ -1145,6 +1179,14 @@ class CompanionDB:
         ck = self._lyrics_cache_key(title, artist, album)
         legacy = f"{nt}|{na}|{nal}"
 
+        def permitted(path):
+            if not self.music_root:
+                return True
+            try:
+                return Path(path).resolve().is_relative_to(Path(self.music_root).resolve())
+            except (OSError, RuntimeError):
+                return False
+
         cached_online = None
         # Earlier caches could point at a different take even with an exact cache key.
         try:
@@ -1167,7 +1209,7 @@ class CompanionDB:
                 # A stale index and a stale cache may agree with each other but not the file.
                 try:
                     path = cached["file_path"]
-                    if abs(os.path.getmtime(path) - float(cached["file_mtime"] or 0)) <= 1.0:
+                    if permitted(path) and (old or float(_lyric_stamp(path)) == cached["file_mtime"]):
                         tagged, credit, release = audio_identity(path)
                         verified = (
                             (not na or (norm_key(credit) or indexed["norm_artist"]) == na)
@@ -1206,7 +1248,7 @@ class CompanionDB:
             if not res_dict or not res_dict.get("lines"):
                 return
             try:
-                mt = os.path.getmtime(fp_src) if (fp_src and os.path.isfile(fp_src)) else 0.0
+                mt = _lyric_stamp(fp_src) if fp_src else 0.0
                 with self._lock, closing(self._conn()) as c, c:
                     c.execute(
                         """INSERT OR REPLACE INTO track_lyrics_cache
@@ -1244,11 +1286,13 @@ class CompanionDB:
         fallback = None
         for row in sorted(rows, key=rank):
             path = row["path"]
-            if not path or not os.path.isfile(path):
+            if not path or not permitted(path) or not os.path.isfile(path):
                 continue
             try:
                 tagged, credit, release = audio_identity(path)
-            except (OSError, mutagen.MutagenError, ValueError):
+            except OSError:
+                continue
+            except (mutagen.MutagenError, ValueError):
                 tagged = credit = release = ""
             actual = tagged or row["title"]
             if norm_key(strip_track_prefix(actual)) != nt:
@@ -1368,7 +1412,8 @@ class CompanionDB:
         return [x[4] for x in scored[:limit]]
 
     def rebuild_index_background(self, force: bool = False):
-        if not force and self.get_setting("tracks_index_complete", False) and self.indexed_count > 20000:
+        if (not force and self.get_setting("tracks_index_complete", False) and self.indexed_count > 20000
+                and self.get_setting("tracks_index_schema", 0) == 2):
             return
         with self._lock:
             if self.indexing:
@@ -1387,10 +1432,10 @@ class CompanionDB:
             # Strip disc subfolder (CD 1, Disc 02, etc.)
             if dirs and re.match(r"^(?:cd|disc|disk|vol\.?)\s*\d+", dirs[-1], re.I):
                 dirs = dirs[:-1]
-            alb = dirs[-1] if len(dirs) >= 1 else ""
+            alb = dirs[-1] if dirs else (zone_name if zone_name in SINGLE_ALBUMS else "")
             art = dirs[-2] if len(dirs) >= 2 else ""
             # Handle 'Artist - Title' filename pattern if artist missing
-            if not art and " - " in tit:
+            if (not art or alb in SINGLE_ALBUMS) and " - " in tit:
                 p0, p1 = tit.split(" - ", 1)
                 art, tit = p0.strip(), p1.strip()
             elif art and " - " in tit and norm_key(tit.split(" - ", 1)[0]) == norm_key(art):
@@ -1400,6 +1445,22 @@ class CompanionDB:
                 p0, p1 = alb.split(" - ", 1)
                 art, alb = p0.strip(), p1.strip()
             return (norm_key(tit), norm_key(art), norm_key(alb), tit, art, alb, zone_name, fp)
+
+        def store_rows(batch):
+            with self._lock, closing(self._conn()) as c, c:
+                c.executemany(
+                    """INSERT INTO tracks_index
+                       (norm_title, norm_artist, norm_album, title, artist, album, genre, path)
+                       VALUES (?,?,?,?,?,?,?,?)
+                       ON CONFLICT(path) DO UPDATE SET
+                        norm_title=excluded.norm_title, norm_artist=excluded.norm_artist,
+                        norm_album=excluded.norm_album, title=excluded.title, artist=excluded.artist,
+                        album=excluded.album, genre=excluded.genre,
+                        duration_sec=CASE WHEN title=excluded.title AND artist=excluded.artist
+                            AND album=excluded.album THEN duration_sec ELSE 0 END""",
+                    batch,
+                )
+            batch.clear()
 
         def _worker():
             t0 = time.time()
@@ -1424,29 +1485,14 @@ class CompanionDB:
                                 continue
                             batch.append(_parse_path_row(os.path.join(dp, f), z))
                             if len(batch) >= 500:
-                                with self._lock, closing(self._conn()) as c:
-                                    with c:
-                                        c.executemany(
-                                            """INSERT OR REPLACE INTO tracks_index
-                                               (norm_title, norm_artist, norm_album, title, artist, album, genre, path)
-                                               VALUES (?,?,?,?,?,?,?,?)""",
-                                            batch,
-                                        )
                                 total += len(batch)
+                                store_rows(batch)
                                 self.indexed_count = total
-                                batch.clear()
                 if batch:
-                    with self._lock, closing(self._conn()) as c:
-                        with c:
-                            c.executemany(
-                                """INSERT OR REPLACE INTO tracks_index
-                                   (norm_title, norm_artist, norm_album, title, artist, album, genre, path)
-                                   VALUES (?,?,?,?,?,?,?,?)""",
-                                batch,
-                            )
-                    batch.clear()
+                    store_rows(batch)
                 with self._lock, closing(self._conn()) as c:
                     self.indexed_count = c.execute("SELECT COUNT(*) AS n FROM tracks_index").fetchone()["n"]
+                self.set_setting("tracks_index_schema", 2)
                 self.set_setting("tracks_index_complete", True)
                 print(f"[CompanionDB] Fast NAS index complete: {self.indexed_count} tracks in {time.time()-t0:.1f}s", flush=True)
             except Exception as e:
@@ -1536,40 +1582,7 @@ class CompanionDB:
             with c:
                 c.execute("DELETE FROM filter_bookmarks WHERE id=?", (int(fb_id),))
 
-    # --- Cross-Device Wantlist ("稍后查 / 待听心愿单") ---
-    def has_in_library(self, title: str = "", artist: str = "", album: str = "") -> bool:
-        nt = norm_key(title)
-        na = norm_key(artist)
-        nal = norm_key(album)
-        if not nt and not nal:
-            return False
-        with self._lock, closing(self._conn()) as c:
-            if nal:
-                rows = c.execute(
-                    "SELECT norm_artist FROM tracks_index WHERE norm_album = ? LIMIT 10",
-                    (nal,),
-                ).fetchall()
-                if rows:
-                    if not na:
-                        return True
-                    for r in rows:
-                        ra = r["norm_artist"] or ""
-                        if ra and (na == ra or na in ra or ra in na):
-                            return True
-            if nt:
-                rows = c.execute(
-                    "SELECT norm_artist FROM tracks_index WHERE norm_title = ? LIMIT 10",
-                    (nt,),
-                ).fetchall()
-                if rows:
-                    if not na:
-                        return True
-                    for r in rows:
-                        ra = r["norm_artist"] or ""
-                        if ra and (na == ra or na in ra or ra in na):
-                            return True
-        return False
-
+    # --- Cross-device Listen Later ---
     def list_wantlist(self, limit: int = 200) -> list[dict]:
         with self._lock, closing(self._conn()) as c:
             rows = c.execute(
@@ -1601,18 +1614,43 @@ class CompanionDB:
         web_url = self._safe_http_url(data.get("web_url") or "")
         album_web_url = self._safe_http_url(data.get("album_web_url") or (web_url if kind == "album" else ""))
         source_note = str(data.get("source_note") or "").strip()[:240]
-        key_base = norm_key(album) if (kind == "album" and norm_key(album)) else norm_key(title)
+        album_artist, image_key, release_key = (
+            str(data.get(field) or "").strip()[:256]
+            for field in ("album_artist", "image_key", "release_key")
+        )
+        size = data.get("size")
+        size = size if type(size) is int and 0 < size < 100000 else 0
+        # Keep version terms for new pins, retaining pre-migration keys on exact resaves.
+        label = album if kind == "album" else title
+        key_base = "".join(c for c in unicodedata.normalize("NFKD", _fold(label)) if c.isalnum())
         want_key = f"{kind}|{norm_key(artist)}|{key_base}"
         now = int(time.time())
         with self._lock, closing(self._conn()) as c:
             with c:
+                legacy = f"{kind}|{norm_key(artist)}|{norm_key(label)}"
+                if legacy != want_key:
+                    previous = c.execute("SELECT title,album FROM wantlist WHERE want_key=?", (legacy,)).fetchone()
+                    if previous and _fold(previous["album" if kind == "album" else "title"]) == _fold(label):
+                        want_key = legacy
                 c.execute(
                     """INSERT INTO wantlist
                        (want_key, kind, title, artist, album, cover_url, provider,
-                        external_id, album_id, web_url, album_web_url, source_note, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        external_id, album_id, web_url, album_web_url, source_note, created_at,
+                        album_artist, image_key, release_key, size)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(want_key) DO UPDATE SET
                          title=excluded.title,
+                         size=COALESCE(NULLIF(excluded.size,0),wantlist.size),
+                         album_artist=COALESCE(NULLIF(excluded.album_artist,''),wantlist.album_artist),
+                         image_key=CASE
+                            WHEN excluded.image_key<>'' THEN excluded.image_key
+                            WHEN excluded.release_key<>'' AND excluded.release_key<>wantlist.release_key THEN ''
+                            ELSE wantlist.image_key END,
+                         release_key=CASE
+                            WHEN excluded.release_key<>'' THEN excluded.release_key
+                            WHEN excluded.image_key<>'' AND excluded.image_key<>wantlist.image_key THEN ''
+                            WHEN excluded.album_artist<>'' AND excluded.album_artist<>wantlist.album_artist THEN ''
+                            ELSE wantlist.release_key END,
                          artist=CASE WHEN excluded.artist<>'' THEN excluded.artist ELSE wantlist.artist END,
                          album=CASE WHEN excluded.album<>'' THEN excluded.album ELSE wantlist.album END,
                          cover_url=CASE WHEN excluded.cover_url<>'' THEN excluded.cover_url ELSE wantlist.cover_url END,
@@ -1636,7 +1674,7 @@ class CompanionDB:
                         web_url,
                         album_web_url,
                         source_note,
-                        now,
+                        now, album_artist, image_key, release_key, size,
                     ),
                 )
                 row = c.execute("SELECT * FROM wantlist WHERE want_key=?", (want_key,)).fetchone()

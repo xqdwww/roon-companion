@@ -31,7 +31,7 @@ Roon Companion runs on your computer and connects to your Roon Server. Use the �
 
 Screenshots use a fictional library, original artwork and lyrics, and sample rooms.
 
-[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.4.1 changelog](CHANGELOG.md#141--2026-12-13)
+[Releases](https://github.com/xqdwww/roon-companion/releases) · [1.5.0 changelog](CHANGELOG.md#150--2026-12-30)
 
 ---
 
@@ -91,6 +91,10 @@ cp config.example.json config.json
 
 ## Highlights
 
+- **Listen Later** — Tap the bookmark on Play to add or remove an item, with Undo. Tap the count or open Mine → Favorites & Lists. Choose an edition before playing ambiguous matches. After connection or a library refresh, track matching waits for the background Roon recording index.
+- **Play Next** — Tap ↳ in the queue or select up to 20 tracks. Copies play in tap order and the original entries remain in place. Switching rooms clears the selection.
+- **Smart DJ** — Preview artists, tracks, classical works and mixes from your library. Genre filtering uses local tags. An enabled OpenAI-compatible provider receives your request and candidate track metadata for ordering. Local rules work offline. Only **Save playlist** stores a playlist in Companion.
+- **Single artwork** — Set `music_root` and index your files to see embedded artwork for individual tracks in Singles folders. If a recording cannot be identified uniquely, the remote and display use Roon artwork.
 - **Zero-Build Frontend** uses pure HTML/CSS and strict ES2018 JavaScript with monochrome SVG icons in both themes. WebSocket and HTTP polling share an ordered playback state. The compatibility target is **iOS 12.5.8 Safari on iPad mini 2**. Play, Display and Concert Hall share touch volume controls.
 - **Synced Bilingual Lyrics & OLED Vinyl Display (`/display`)**: Parses embedded tags and `.lrc` files (including dual-language lines, `[offset:]`, and corrupt-payload filtering) with optional public fallback. Find and preview lyrics, adjust timing, or restore your previous lyrics from the remote. Lyrics and audio specs follow the selected recording. Track info shows the composer when available. If the library is offline, reconnect and retry the edit. No write is queued. Optional AI translation refreshes both screens automatically. The display features a spinning vinyl record, animated tonearm, far-field font presets, pixel-shift burn-in protection, night dimmer, instrumental listening cues, and standby clock + Daily Album frame.
 - **Unified Settings Center (`⚙ Settings`)**: 4-tab runtime configuration (**AI Interface**, **Online Music Library**, **Playback & Appearance**, **System Status**) saved atomically at `0600` in `state_dir/runtime_settings.json` with hot reload, one-click connectivity probes, secret masking, SSRF URL guards, and host-change anti-exfiltration protection.
@@ -192,6 +196,9 @@ src/roon_companion/
 ├── ai_client.py            # Unified AI client (OpenAI-compat, Anthropic, Gemini) + circuit breaker
 ├── music_catalog.py        # 8-platform online music catalog & deep-link adapter
 ├── settings_manager.py     # Thread-safe 0600 runtime settings store, secret masking, SSRF/host guards
+├── library.py              # Roon recording index and Listen Later matching
+├── smart_dj.py             # Local programmes, candidate ranking and explicit saves
+├── track_art.py            # Embedded artwork for singles
 ├── bridge.py               # Thread-safe Roon API bridge, 0600 token storage, sleep/alarm scheduler
 ├── config.py               # Explicit JSON + ENV configuration & validation
 ├── hall.py                 # Optional Concert Hall router, compare/dual-plan, scan-hall CLI

@@ -447,6 +447,11 @@ html[data-theme="light"] .clk-daily {
 html[data-theme="light"] .mini-clock { color: var(--muted); }
 html[data-theme="light"] .clk-d-btn { color: #fff8e9; }
 .inst-up-lbl { white-space: nowrap; }
+.meta-title, .meta-sub, .meta-alb, .clk-d-title, .clk-d-art, .ll, .inst-up-row {
+  overflow-wrap:break-word; max-width:100%; min-width:0;
+}
+.clk-left { min-width:0; }
+.clk-pill { max-width:100%; }
 </style>
 </head>
 <body>
@@ -1166,13 +1171,13 @@ function render() {
   $('clkAction').innerHTML = playing
     ? '<span>返回播放页</span>'
     : '<span>继续播放</span><svg class="disp-ico-after" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use xlink:href="#action-play"/></svg>';
-  if (np && np.image_key) {
-    var imgUrl = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=800');
+  var imgUrl = coverUrlForTrack(np, 800);
+  if (imgUrl) {
     if ($('coverMain').dataset.src !== imgUrl) {
       $('coverMain').dataset.src = imgUrl;
       $('coverMain').src = imgUrl;
       $('coverVinyl').src = imgUrl;
-      $('clkImg').src = assetUrl('/api/cover/' + encodeURIComponent(np.image_key) + '?size=160');
+      $('clkImg').src = coverUrlForTrack(np, 160);
       $('clkImg').style.display = '';
       $('bgGlow').style.backgroundImage = 'url("' + imgUrl + '")';
       $('bgGlow').classList.add('on');
@@ -1236,7 +1241,7 @@ function render() {
   var firstTrans = transCount ? translations[0].trans : '';
   var sig = JSON.stringify([instrumentalRevision(), z.zone_id, np.title, np.artist, np.album, np.length, lyr && lyr.synced, hasLines ? lyr.lines.length : 0,
     firstTxt, nextSig, lyr && lyr.original_hash, lyr && lyr.translated, lyr && lyr.selection_revision,
-    transCount, firstTrans]);
+    transCount, firstTrans, hasLines && lyr.lines]);
   if (sig !== lastLyrSig) {
     lastLyrSig = sig;
     activeIdx = -1;

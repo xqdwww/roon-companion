@@ -23,6 +23,9 @@ from collections import Counter
 import requests
 
 from .daily_album import GENRE_ZH
+from .favorites import ROON_FAVORITES
+from .library import key
+from .lyrics_db import strip_track_prefix
 from .smart_radio import _detect_lang, _norm, album_directory
 
 LANG_ZH = {
@@ -582,44 +585,30 @@ class TasteAnalyzerEngine:
             # Roon Favorites: Companion ❤️ hearts + Roon "最爱" / "Favorites" playlist tracks
             roon_fav_tracks = []
             seen_rf = set()
-            try:
-                for fv in (self.db.list_favorites(200) or []):
-                    fk = (_norm(fv.get("title", "")), _norm(fv.get("artist", "")))
-                    if fk[0] and fk not in seen_rf:
-                        seen_rf.add(fk)
-                        roon_fav_tracks.append({
-                            "title": fv.get("title", ""),
-                            "artist": fv.get("artist", ""),
-                            "album": fv.get("album", ""),
-                            "source": "companion",
-                        })
-            except Exception:
-                pass
-            try:
-                for pname in ("最爱", "Favorites", "00 ❤️ 伴侣红心收藏"):
-                    for pt in (self.bridge.get_playlist_tracks(pname, limit=250) or []):
-                        fk = (_norm(pt.get("title", "")), _norm(pt.get("artist", "")))
-                        if fk[0] and fk not in seen_rf:
-                            seen_rf.add(fk)
-                            roon_fav_tracks.append({
-                                "title": pt.get("title", ""),
-                                "artist": pt.get("artist", ""),
-                                "album": "",
-                                "source": "roon_playlist",
-                            })
-                for tname in ("最爱", "Favorites"):
-                    for tt in (self.bridge.get_tag_items(tname, limit=250) or []):
-                        fk = (_norm(tt.get("title", "")), _norm(tt.get("artist", "")))
-                        if fk[0] and fk not in seen_rf:
-                            seen_rf.add(fk)
-                            roon_fav_tracks.append({
-                                "title": tt.get("title", ""),
-                                "artist": tt.get("artist", ""),
-                                "album": "",
-                                "source": "roon_tag",
-                            })
-            except Exception:
-                pass
+
+            def remember(item, source):
+                title = strip_track_prefix(item.get("title"))
+                artist = item.get("artist") or item.get("subtitle") or ""
+                album = item.get("album") or ""
+                identity = (key(title), key(artist), key(album))
+                if not identity[0] or identity in seen_rf:
+                    return
+                if not album and any(saved[:2] == identity[:2] for saved in seen_rf):
+                    return
+                seen_rf.add(identity)
+                roon_fav_tracks.append(dict(title=title, artist=artist, album=album, source=source))
+
+            for item in self.db.list_favorites(limit=None) or []:
+                remember(item, "companion")
+            for method, source in (("get_playlist_tracks", "roon_playlist"), ("get_tag_items", "roon_tag")):
+                reader = getattr(self.bridge, method, None)
+                if reader:
+                    for name in ROON_FAVORITES:
+                        try:
+                            for item in reader(name, limit=None) or []:
+                                remember(item, source)
+                        except (OSError, RuntimeError):
+                            continue
             roon_fav_count = len(roon_fav_tracks)
 
             # Weight Roon favorites into recent genre/lang/artist signals (2x weight)
